@@ -27,9 +27,16 @@ const TAILLES_BOBINE = ['grande', 'moyenne', 'petite'];
 // Ordre d'arrivée d'un import : date d'envoi de l'Italie, sinon date de création (puis numéro)
 const ARRIVEE = 'COALESCE(i.date_envoi, i.date_creation)';
 
-// Les imports sont ajoutés au stock dans l'ordre d'arrivée : on termine l'import le plus ancien
-// avant de passer au suivant. Renvoie l'import plus ancien encore en attente, ou null.
-async function importPrecedentEnAttente(connexion, importId) {
+// Plusieurs imports en même temps (décision du 2026-12-01) : plus d'ordre d'arrivée imposé. Chaque import se
+// réceptionne quand on veut, et entre au stock dès que sa réception est terminée, même si un import plus ancien
+// est encore en réception. Ces deux fonctions renvoient donc toujours null (aucun import ne bloque).
+// Ancienne règle (gardée pour mémoire) : l'import plus ancien encore en attente bloquait l'ajout au stock.
+async function importPrecedentEnAttente() {
+  return null;
+}
+
+// eslint-disable-next-line no-unused-vars
+async function importPrecedentEnAttenteAncien(connexion, importId) {
   const [[precedent]] = await connexion.query(
     `SELECT i.id, i.numero_livraison, DATE_FORMAT(${ARRIVEE}, '%Y-%m-%dT%H:%i:%s') AS arrivee
      FROM imports i
@@ -44,9 +51,14 @@ async function importPrecedentEnAttente(connexion, importId) {
   return precedent ?? null;
 }
 
-// Réception mobile dans l'ordre d'arrivée : on termine la réception de l'import le plus ancien
-// avant de commencer la suivante. Renvoie l'import plus ancien dont la réception n'est pas terminée.
-async function receptionPrecedenteNonTerminee(connexion, importId) {
+// Réception mobile : plusieurs imports en même temps, plus d'ordre d'arrivée (décision du 2026-12-01).
+async function receptionPrecedenteNonTerminee() {
+  return null;
+}
+
+// Ancienne règle (gardée pour mémoire) : on terminait la réception de l'import le plus ancien avant la suivante.
+// eslint-disable-next-line no-unused-vars
+async function receptionPrecedenteNonTermineeAncienne(connexion, importId) {
   const [[precedent]] = await connexion.query(
     `SELECT i.id, i.numero_livraison, DATE_FORMAT(${ARRIVEE}, '%Y-%m-%dT%H:%i:%s') AS arrivee
      FROM imports i
@@ -119,7 +131,6 @@ router.get('/', async (req, res, next) => {
       `SELECT i.id, i.numero_livraison, DATE_FORMAT(${ARRIVEE}, '%Y-%m-%dT%H:%i:%s') AS arrivee
        FROM imports i WHERE i.statut = 'en_attente' ORDER BY ${ARRIVEE}, i.id`
     );
-    const premier = enAttente[0];
     const rang = new Map(enAttente.map((e, k) => [e.id, k + 1]));
     const parImport = new Map(
       imports.map((i) => [
@@ -128,9 +139,7 @@ router.get('/', async (req, res, next) => {
           ...i,
           produits: [],
           ordre_attente: rang.get(i.id) ?? null, // 1 = le prochain à ajouter au stock
-          bloque_par: i.statut === 'en_attente' && premier && premier.id !== i.id
-            ? { id: premier.id, numero_livraison: premier.numero_livraison, arrivee: premier.arrivee }
-            : null,
+          bloque_par: null, // plusieurs imports en même temps : aucun import n'en bloque un autre (2026-12-01)
         },
       ])
     );
@@ -155,12 +164,12 @@ router.get('/', async (req, res, next) => {
       });
     }
     // Palettes de cosses (cartons et cosses séparées), cartons, et produits hors import en attente du catalogue Articles
-    const [cartons] = await db.query(`${C.SELECT_CARTON} ORDER BY c.import_id, c.numero`);
+    const [cartons] = await db.query(`${C.SELECT_CARTON} ORDER BY c.import_id, c.contenu, c.numero`); // cartons de cosses, puis de sachets (numérotés à part)
     for (const c of cartons) {
       const i = parImport.get(c.import_id);
       if (i) i.cartons = [...(i.cartons ?? []), await C.vueCarton(db, c)];
     }
-    const [palettesCosses] = await db.query(`${P.SELECT_PALETTE} ORDER BY p.import_id, p.numero`);
+    const [palettesCosses] = await db.query(`${P.SELECT_PALETTE} ORDER BY p.import_id, FIELD(COALESCE(p.famille, 'cosse'), 'cosse', 'connecteur', 'bobine'), p.numero`); // par famille (numérotées à part)
     for (const p of palettesCosses) {
       const i = parImport.get(p.import_id);
       if (i) i.palettes_cosses = [...(i.palettes_cosses ?? []), await P.vuePalette(db, p)];
@@ -581,7 +590,8 @@ router.post('/', async (req, res, next) => {
 // Les cartons sont rangés palette par palette ; avec plusieurs cartons, une page « PALETTE N° X » sépare les palettes,
 // et chaque étiquette porte le numéro de sa palette : le magasinier sait sur quelle palette coller chaque étiquette.
 async function imprimerCartons(cartons, res) {
-  cartons = [...cartons].sort((a, b) => (a.palette_numero ?? 1e9) - (b.palette_numero ?? 1e9) || a.numero - b.numero);
+  // cartons de cosses puis de sachets ; palette par palette (numérotées par famille), puis n° de carton
+  cartons = [...cartons].sort((a, b) => String(a.contenu ?? 'cosse').localeCompare(String(b.contenu ?? 'cosse')) || (a.palette_numero ?? 1e9) - (b.palette_numero ?? 1e9) || (a.palette_id ?? 0) - (b.palette_id ?? 0) || a.numero - b.numero);
   const connexion = await db.getConnection();
   const pages = [];
   try {
@@ -596,7 +606,7 @@ async function imprimerCartons(cartons, res) {
       }
       const vue = await C.vueCarton(connexion, c);
       const [[imp]] = await connexion.query('SELECT numero_livraison FROM imports WHERE id = ?', [c.import_id]);
-      pages.push({ ...vue, palette_numero: c.palette_numero ?? null, numero_livraison: imp.numero_livraison, pieces: vue.pieces ?? 0, qr: C.qrCarton({ ...c, pieces: vue.pieces ?? 0 }) });
+      pages.push({ ...vue, palette_numero: c.palette_numero ?? null, numero_livraison: imp.numero_livraison, pieces: vue.pieces ?? 0, qr: C.qrCarton({ ...c, lots: vue.lots, pieces: vue.pieces ?? 0 }) });
     }
     await connexion.commit();
   } catch (err) {
@@ -1157,23 +1167,24 @@ async function ajouterAuStock(connexion, importId, utilisateur, corps = {}, { au
   };
 }
 
-// Ajouts automatiques, dans l'ordre d'arrivée : tant que l'import le plus ancien en attente a une
-// réception mobile terminée sans écart, il passe au stock (plan du système). Renvoie les imports ajoutés.
+// Ajouts automatiques : chaque import en attente dont la réception mobile est terminée (sans écart, ou toujours en
+// réception séparée) passe au stock (plan du système), sans attendre les imports plus anciens (2026-12-01).
+// Les plus anciens d'abord. Renvoie les imports ajoutés.
 async function ajoutsAutomatiques(connexion) {
   const ajoutes = [];
   const separee = (await modeReception(connexion)) === 'separee';
-  for (let garde = 0; garde < 50; garde++) {
-    const [[premier]] = await connexion.query(
-      `SELECT i.id, i.reception, i.reception_ecarts, i.reception_par FROM imports i
-       WHERE i.statut = 'en_attente' ORDER BY ${ARRIVEE}, i.id LIMIT 1`
-    );
+  const [prets] = await connexion.query(
+    `SELECT i.id, i.reception, i.reception_ecarts, i.reception_par FROM imports i
+     WHERE i.statut = 'en_attente' AND i.reception = 'terminee' ORDER BY ${ARRIVEE}, i.id`
+  );
+  for (const imp of prets) {
     // réception séparée : les écarts sont déjà réclamés, l'import passe au stock sans validation du chef
-    if (!premier || premier.reception !== 'terminee' || (premier.reception_ecarts > 0 && !separee)) break;
+    if (imp.reception_ecarts > 0 && !separee) continue;
     try {
-      await ajouterAuStock(connexion, premier.id, { id: premier.reception_par, role: 'magasinier' }, {}, { automatique: true });
-      ajoutes.push(premier.id);
+      await ajouterAuStock(connexion, imp.id, { id: imp.reception_par, role: 'magasinier' }, {}, { automatique: true });
+      ajoutes.push(imp.id);
     } catch {
-      break; // plan impossible (plus de place) : le chef l'ajoutera depuis le web
+      // plan impossible (plus de place) : le chef l'ajoutera depuis le web
     }
   }
   return ajoutes;

@@ -1,11 +1,11 @@
 import { EmplPipe, NumerosPipe } from './empl.pipe';
 import { Component, ElementRef, OnDestroy, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { IonIcon, IonSpinner } from '@ionic/angular/standalone';
-import { BrowserQRCodeReader } from '@zxing/browser';
-import { DecodeHintType } from '@zxing/library';
+import { BrowserMultiFormatOneDReader, BrowserQRCodeReader } from '@zxing/browser';
+import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { addIcons } from 'ionicons';
 import { CameraService } from '../services/camera.service';
-import { ResultatControle, estCodeEmplacement, estQrArticle, ressembleTicket } from '../services/modeles';
+import { ResultatControle, estCodeEmplacement, estQrArticle, lireQuantiteBlanche, ressembleTicket } from '../services/modeles';
 import { ResultatComponent } from './resultat.component';
 import {
   cameraOutline, refreshOutline, flashlight, flashlightOutline, closeOutline, scanOutline, arrowDown, checkmark, alert, close,
@@ -45,17 +45,23 @@ const dansZone = (z: Zone, x: number, y: number) => x >= z.x && x <= z.x + z.l &
 // Lecteur QR natif du téléphone (Android / Chrome) : rapide et donne la position de chaque QR
 interface DetecteurNatif { detect(source: HTMLVideoElement): Promise<{ rawValue: string; boundingBox: DOMRectReadOnly }[]> }
 let natifPartage: Promise<DetecteurNatif | null> | null = null;
-function detecteurNatif(): Promise<DetecteurNatif | null> {
-  natifPartage ??= (async () => {
+let natifBarresPartage: Promise<DetecteurNatif | null> | null = null;
+// barres = true : aussi les codes-barres linéaires (ticket blanc du fournisseur, étiquette Odette : Code 39 / 128)
+function detecteurNatif(barres = false): Promise<DetecteurNatif | null> {
+  const creer = async () => {
     try {
       const BD = (window as unknown as { BarcodeDetector?: { new (o: { formats: string[] }): DetecteurNatif; getSupportedFormats(): Promise<string[]> } }).BarcodeDetector;
-      if (!BD || !(await BD.getSupportedFormats()).includes('qr_code')) return null;
-      return new BD({ formats: ['qr_code'] });
+      if (!BD) return null;
+      const dispo = await BD.getSupportedFormats();
+      const formats = (barres ? ['code_39', 'code_128', 'qr_code'] : ['qr_code']).filter((f) => dispo.includes(f));
+      if (!formats.length || (barres ? !formats.some((f) => f !== 'qr_code') : false)) return null;
+      return new BD({ formats });
     } catch {
       return null;
     }
-  })();
-  return natifPartage;
+  };
+  if (barres) return (natifBarresPartage ??= creer());
+  return (natifPartage ??= creer());
 }
 
 // Scan d'un QR avec la caméra arrière du téléphone (pas de saisie au clavier : tout se scanne).
@@ -91,7 +97,7 @@ function detecteurNatif(): Promise<DetecteurNatif | null> {
         <div class="etat-camera" [attr.data-etat]="erreur() ? 'erreur' : demarrage() ? 'ouverture' : !actif() ? 'verif' : 'prete'" role="status">
           <span class="voyant"></span>
           <ion-icon name="camera-outline"></ion-icon>
-          <span class="etat-texte">{{ erreur() ? 'Caméra indisponible' : demarrage() ? 'Ouverture de la caméra…' : !actif() ? 'Vérification…' : 'Caméra prête : visez le QR' }}</span>
+          <span class="etat-texte">{{ erreur() ? 'Caméra indisponible' : demarrage() ? 'Ouverture de la caméra…' : !actif() ? 'Vérification…' : attendu() === 'quantite' ? 'Caméra prête : visez le code-barres' : 'Caméra prête : visez le QR' }}</span>
         </div>
         <button type="button" class="masquer" (click)="masquer()" aria-label="Masquer le scanner pour voir tout l'écran">
           <ion-icon name="eye-off-outline"></ion-icon> Masquer
@@ -263,8 +269,9 @@ export class ScannerComponent implements OnDestroy {
 
   readonly actif = input(true);
   readonly consigne = input('Visez le QR code');
-  // Ce que l'on attend : un ticket produit, une étiquette d'emplacement, ou n'importe quel QR
-  readonly attendu = input<'ticket' | 'emplacement' | 'tout'>('tout');
+  // Ce que l'on attend : un ticket produit, une étiquette d'emplacement, n'importe quel QR,
+  // ou la quantité du ticket blanc du fournisseur (bobines : code-barres linéaire « Quantity (Q) »)
+  readonly attendu = input<'ticket' | 'emplacement' | 'quantite' | 'tout'>('tout');
   readonly cible = input<string | null>(null);
   readonly cibleTexte = input('Allez en');
   readonly compteur = input<string | null>(null);
@@ -275,6 +282,12 @@ export class ScannerComponent implements OnDestroy {
   private video = viewChild<ElementRef<HTMLVideoElement>>('video');
   private lecteur = new BrowserQRCodeReader(new Map([[DecodeHintType.TRY_HARDER, true]]));
   private natif: DetecteurNatif | null = null;
+  // codes-barres linéaires (ticket blanc) : lecteur natif, sinon zxing
+  private lecteurBarres = new BrowserMultiFormatOneDReader(new Map<DecodeHintType, unknown>([
+    [DecodeHintType.TRY_HARDER, true],
+    [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_39, BarcodeFormat.CODE_128]],
+  ]));
+  private natifBarres: DetecteurNatif | null = null;
   private tour = 0;
   private analyseEnCours = false;
   private flux: MediaStream | null = null;
@@ -391,6 +404,7 @@ export class ScannerComponent implements OnDestroy {
       if (this.detruit || this.vue() !== 'camera') return;
       await this.brancherVideo();
       this.natif ??= await detecteurNatif();
+      this.natifBarres ??= await detecteurNatif(true);
       // pas de lecture tout de suite : le QR de l'étape d'avant est peut-être encore devant la caméra
       this.pause(chaude ? Math.max(0, this.camera.dernier.date + PAUSE_MS - Date.now()) : OUVERTURE_MS);
       clearTimeout(this.boucle);
@@ -471,10 +485,12 @@ export class ScannerComponent implements OnDestroy {
   private async lireCadre(video: HTMLVideoElement): Promise<string | null> {
     const zone = this.zoneCadre(video);
     if (!zone) return null;
+    const barres = this.attendu() === 'quantite';
+    const natif = barres ? this.natifBarres : this.natif;
     // 1. Lecteur natif : tous les QR de l'image avec leur position, on garde celui du cadre le plus proche du centre
-    if (this.natif) {
+    if (natif) {
       try {
-        const codes = await this.natif.detect(video);
+        const codes = await natif.detect(video);
         const cx = zone.x + zone.l / 2;
         const cy = zone.y + zone.h / 2;
         const vus = codes
@@ -486,16 +502,18 @@ export class ScannerComponent implements OnDestroy {
         if (!choix && vus.length) this.horsCadre(vus[0].texte);
         return choix?.texte ?? null;
       } catch {
-        this.natif = null; // lecteur natif en panne : zxing prend le relais
+        // lecteur natif en panne : zxing prend le relais
+        if (barres) this.natifBarres = null;
+        else this.natif = null;
       }
     }
     // 2. zxing sur le cadre seul (un voisin hors du cadre ne gêne pas)
-    const r = this.decoder(video, zone);
+    const r = this.decoder(video, zone, barres);
     if (r) return r.texte;
     // 3. Une image sur deux : zxing sur l'image entière (QR plus grand que le cadre, ou un peu décentré),
-    //    accepté seulement si le centre du QR est dans le cadre
-    if (++this.tour % 2 === 0) {
-      const e = this.decoder(video, { x: 0, y: 0, l: video.videoWidth, h: video.videoHeight });
+    //    accepté seulement si le centre du QR est dans le cadre (code-barres, souvent plus large que le cadre : à chaque image)
+    if (++this.tour % 2 === 0 || barres) {
+      const e = this.decoder(video, { x: 0, y: 0, l: video.videoWidth, h: video.videoHeight }, barres);
       if (e && dansZone(zone, e.cx, e.cy)) return e.texte;
       if (e) this.horsCadre(e.texte);
     }
@@ -503,7 +521,7 @@ export class ScannerComponent implements OnDestroy {
   }
 
   // Décode une zone de l'image de la caméra ; renvoie le texte et le centre du QR (pixels de la vidéo)
-  private decoder(video: HTMLVideoElement, z: Zone): Trouve | null {
+  private decoder(video: HTMLVideoElement, z: Zone, barres = false): Trouve | null {
     const k = Math.min(1, COTE_MAX / Math.max(z.l, z.h));
     const toile = this.toile;
     toile.width = Math.max(1, Math.round(z.l * k));
@@ -512,7 +530,7 @@ export class ScannerComponent implements OnDestroy {
     if (!ctx) return null;
     ctx.drawImage(video, z.x, z.y, z.l, z.h, 0, 0, toile.width, toile.height);
     try {
-      const r = this.lecteur.decodeFromCanvas(toile);
+      const r = (barres ? this.lecteurBarres : this.lecteur).decodeFromCanvas(toile);
       const texte = r.getText().trim();
       if (!texte) return null;
       const pts = r.getResultPoints() ?? [];
@@ -565,6 +583,8 @@ export class ScannerComponent implements OnDestroy {
     if (this.attendu() === 'ticket' && estQrArticle(texte)) return 'QR du haut lu : visez le QR du bas du ticket (avec le lot)';
     if (this.attendu() === 'ticket' && !ressembleTicket(texte)) return "Ce n'est pas un ticket produit : visez le QR du bas du ticket vert";
     if (this.attendu() === 'emplacement' && ressembleTicket(texte)) return "C'est un ticket produit : visez l'étiquette de l'emplacement";
+    if (this.attendu() === 'quantite' && ressembleTicket(texte)) return 'Ticket vert déjà lu : visez le code-barres « Quantity (Q) » du ticket blanc';
+    if (this.attendu() === 'quantite' && !lireQuantiteBlanche(texte)) return "Ce n'est pas la quantité : visez le code-barres sous « Quantity (Q) » du ticket blanc";
     return null;
   }
 

@@ -201,8 +201,8 @@ async function rattacherAuCarton(connexion, req, controle, resultat, d, reponse)
     [c.id]
   );
   const cosses = Number(n) + 1;
-  reponse.carton = { id: c.id, numero: c.numero, reference: c.reference ?? d.reference, lot: c.lot ?? c.lotComplet, cosses, scan: req.body.uuid };
-  reponse.message = d.message = `${d.message} Carton n° ${c.numero} : ${cosses} cosse${cosses > 1 ? 's' : ''}.`;
+  reponse.carton = { id: c.id, numero: c.numero, contenu: c.contenu ?? 'cosse', reference: c.reference ?? d.reference, lot: c.lot ?? c.lotComplet, cosses, scan: req.body.uuid };
+  reponse.message = d.message = `${d.message} ${c.contenu === 'sachet' ? 'Carton de sachets' : 'Carton'} n° ${c.numero} : ${C.nomContenu(c, cosses)}.`;
   return c.id;
 }
 
@@ -212,8 +212,9 @@ async function rattacherALaPalette(connexion, req, controle, resultat, d, repons
   const p = req.paletteReception;
   if (controle !== 'reception' || !p || !['conforme', 'ecart_quantite', 'inconnu'].includes(resultat)) return null;
   if (!(d.import_id ?? d.ligne?.import_id)) return null; // cosse d'un autre import : pas sur cette palette
-  const [[{ n, cartons, ce_carton }]] = await connexion.query(
-    `SELECT COUNT(*) AS n, COUNT(DISTINCT carton_id) AS cartons, COALESCE(SUM(carton_id = ?), 0) AS ce_carton FROM controles_mobile
+  const [[{ n, cartons, ce_carton, en_carton }]] = await connexion.query(
+    `SELECT COUNT(*) AS n, COUNT(DISTINCT carton_id) AS cartons, COALESCE(SUM(carton_id = ?), 0) AS ce_carton,
+            COALESCE(SUM(carton_id IS NOT NULL), 0) AS en_carton FROM controles_mobile
      WHERE palette_cosses_id = ? AND controle = 'reception' AND resultat IN ('conforme', 'ecart_quantite', 'inconnu')`,
     [req.cartonReception?.id ?? 0, p.id]
   );
@@ -230,9 +231,18 @@ async function rattacherALaPalette(connexion, req, controle, resultat, d, repons
     reponse.message = d.message = `${d.message} ${avecNumeros(`Ajouté à la palette de ${p.emplacement}`)} : ${k} carton${k > 1 ? 's' : ''} ajouté${k > 1 ? 's' : ''}.`;
     return p.id;
   }
+  if (p.famille === 'bobine') {
+    const capacite = P.capaciteBobines(p.taille_bobine);
+    const pleine = cosses >= capacite;
+    reponse.palette_cosses = { id: p.id, numero: p.numero, famille: 'bobine', cosses, cartons: 0, taille: p.taille_bobine, capacite, pleine };
+    reponse.message = d.message = `${d.message} Palette n° ${p.numero}${p.nouvelle ? ' ouverte' : ''} : ${P.nomBobines(cosses, p.taille_bobine)} sur ${capacite}.${pleine ? ' Palette pleine : touchez « Terminer la palette ».' : ''}`;
+    return p.id;
+  }
   if (p.famille === 'connecteur') {
-    reponse.palette_cosses = { id: p.id, numero: p.numero, famille: 'connecteur', cosses, cartons: cosses };
-    reponse.message = d.message = `${d.message} Palette n° ${p.numero}${p.nouvelle ? ' ouverte' : ''} : ${cosses} carton${cosses > 1 ? 's' : ''} de connecteurs.`;
+    // carton de connecteurs = son ticket ; carton de sachets = un carton (ses sachets ont chacun leur ticket)
+    const k = cosses - Number(en_carton) - (req.cartonReception ? 1 : 0) + nbCartons;
+    reponse.palette_cosses = { id: p.id, numero: p.numero, famille: 'connecteur', cosses, cartons: k };
+    reponse.message = d.message = `${d.message} Palette n° ${p.numero}${p.nouvelle ? ' ouverte' : ''} : ${k} carton${k > 1 ? 's' : ''} de connecteurs.`;
     return p.id;
   }
   reponse.palette_cosses = { id: p.id, numero: p.numero, cosses, cartons: nbCartons };
@@ -483,8 +493,9 @@ async function cartonDuScan(connexion, req, imp, ticket) {
   if (mode === 'separe') return null;
   if (!ticket.cle) throw refus(409, 'Scannez le QR du bas du ticket vert de la cosse (il porte le n° du colis).');
   const lot = C.lotComplet(ticket);
+  // un carton de cosses et un carton de sachets peuvent être ouverts en même temps (réception par famille)
   let [[c]] = await connexion.query(
-    "SELECT * FROM cartons WHERE import_id = ? AND statut = 'ouvert' AND ouvert_par = ? ORDER BY numero DESC LIMIT 1 FOR UPDATE",
+    "SELECT * FROM cartons WHERE import_id = ? AND statut = 'ouvert' AND ouvert_par = ? AND contenu = 'cosse' ORDER BY numero DESC LIMIT 1 FOR UPDATE",
     [imp.id, req.utilisateur.id]
   );
   // la palette du carton ouvert, sinon la palette ouverte du magasinier, sinon une nouvelle palette
@@ -498,7 +509,7 @@ async function cartonDuScan(connexion, req, imp, ticket) {
   req.paletteReception = await P.verifierFamille(connexion, req.paletteReception, 'cosse');
   if (!c) {
     // mode Cartons, aucun carton ouvert : le carton suivant s'ouvre avec cette cosse, sur la palette
-    const [[{ suivant }]] = await connexion.query('SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM cartons WHERE import_id = ? FOR UPDATE', [imp.id]);
+    const [[{ suivant }]] = await connexion.query("SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM cartons WHERE import_id = ? AND contenu = 'cosse' FOR UPDATE", [imp.id]); // cartons de cosses 1, 2… (migration 047)
     const [r] = await connexion.query('INSERT INTO cartons (import_id, palette_id, numero, ouvert_par) VALUES (?, ?, ?, ?)', [imp.id, req.paletteReception.id, suivant, req.utilisateur.id]);
     await connexion.query("UPDATE imports SET emballage = 'carton' WHERE id = ?", [imp.id]);
     [[c]] = await connexion.query('SELECT * FROM cartons WHERE id = ?', [r.insertId]);
@@ -512,8 +523,9 @@ async function cartonDuScan(connexion, req, imp, ticket) {
       // toutes ses cosses ont été retirées : le carton accepte une autre référence
       await connexion.query('UPDATE cartons SET reference = NULL, lot = NULL WHERE id = ?', [c.id]);
       c = { ...c, reference: null, lot: null };
-    } else if (c.reference.toUpperCase() !== ticket.reference || c.lot !== lot) {
-      throw refus(409, `Le carton n° ${c.numero} contient ${c.reference} lot ${c.lot} : un carton n'a qu'une référence et un lot. Touchez « Terminer le carton » avant de scanner ${ticket.reference} lot ${lot}.`);
+    } else if (c.reference.toUpperCase() !== ticket.reference) {
+      // une seule référence par carton ; plusieurs lots possibles (décision du 2026-12-01), notés sur l'étiquette
+      throw refus(409, `Le carton n° ${c.numero} contient ${c.reference} : un carton n'a qu'une référence (ses lots peuvent être différents). Touchez « Terminer le carton » avant de scanner ${ticket.reference}.`);
     }
   }
   return { ...c, lotComplet: lot };
@@ -534,6 +546,126 @@ async function paletteConnecteur(connexion, req, imp, ticket) {
   }
   const p = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id, true, 'connecteur');
   return P.verifierFamille(connexion, p, 'connecteur');
+}
+
+// Réception par famille (2026-12-01) : le téléphone envoie la famille ouverte (body.famille : cosse, connecteur, bobine).
+// Un produit d'une autre famille est refusé (rien n'est enregistré) ; le téléphone propose « Passer à … ».
+// Référence inconnue (hors import, absente du catalogue) : acceptée dans toutes les familles.
+const NOMS_FAMILLE = { cosse: 'une cosse', connecteur: 'un connecteur', bobine: 'une bobine' };
+const ECRAN_FAMILLE = { cosse: 'Cosses', connecteur: 'Connecteurs', bobine: 'Bobines' };
+async function familleDuScan(connexion, req, imp, ticket) {
+  const famille = req.body.famille;
+  if (req.urgence || !['cosse', 'connecteur', 'bobine'].includes(famille)) return;
+  const t = await typeDuTicket(connexion, imp, ticket);
+  if (!t?.type || t.type === famille) return;
+  throw Object.assign(
+    refus(409, `${ticket.reference} est ${NOMS_FAMILLE[t.type]} : vous êtes dans ${ECRAN_FAMILLE[famille]}. Touchez « Passer à ${ECRAN_FAMILLE[t.type]} » : le scan continue.`),
+    { codeMetier: 'mauvaise_famille', donnees: { famille: t.type } }
+  );
+}
+
+// Colis (ticket avec n° de colis) déjà reçu ?
+async function colisDejaRecu(connexion, cle) {
+  const [[deja]] = await connexion.query(
+    "SELECT id FROM controles_mobile WHERE ticket = ? AND controle = 'reception' AND resultat IN ('conforme', 'ecart_quantite', 'inconnu') LIMIT 1",
+    [cle]
+  );
+  return !!deja;
+}
+
+// Taille de la bobine de ce ticket : ligne de l'import (ou total annoncé), sinon catalogue Articles (petite si inconnue)
+async function tailleDuTicket(connexion, imp, ticket) {
+  const [[l]] = await connexion.query(
+    `SELECT taille_bobine FROM receptions WHERE import_id = ? AND UPPER(TRIM(reference)) = ? AND taille_bobine IS NOT NULL
+     UNION ALL SELECT taille_bobine FROM imports_attendus WHERE import_id = ? AND reference = ? AND taille_bobine IS NOT NULL LIMIT 1`,
+    [imp.id, ticket.reference, imp.id, ticket.reference]
+  );
+  return l?.taille_bobine ?? (await typesDuCatalogue(connexion, [ticket.reference])).get(ticket.reference)?.taille_bobine ?? 'petite';
+}
+
+// Bobines (migration 045, réception séparée) : chaque bobine va sur la palette de bobines ouverte du magasinier,
+// ouverte toute seule à la 1re bobine. Le magasinier la termine toujours lui-même (« Terminer la palette »), même pleine.
+// Une seule taille par palette (6 petites, 2 moyennes ou 1 grande au maximum), références et lots mélangés.
+// Renvoie la palette, ou null (ce n'est pas une bobine, ou le colis est déjà reçu).
+async function paletteBobine(connexion, req, imp, ticket) {
+  if (req.urgence) return null; // sortie urgente : le colis part tout de suite
+  const t = await typeDuTicket(connexion, imp, ticket);
+  if (t?.type !== 'bobine') return null;
+  if (!ticket.cle) throw refus(409, 'Scannez le QR du bas du ticket vert de la bobine (il porte le n° du colis).');
+  if (await colisDejaRecu(connexion, ticket.cle)) return null; // la réception dira « déjà reçu »
+  const taille = await tailleDuTicket(connexion, imp, ticket);
+  const p = await P.verifierFamille(connexion, await P.paletteOuverte(connexion, imp.id, req.utilisateur.id, true, 'bobine'), 'bobine');
+  const n = (await P.cossesDeLaPalette(connexion, p.id)).length;
+  if (n && p.taille_bobine && p.taille_bobine !== taille) {
+    throw refus(409, `La palette n° ${p.numero} porte des ${p.taille_bobine}s bobines : une palette n'a qu'une taille de bobines. Touchez « Terminer la palette », puis scannez cette ${taille} bobine (elle ouvrira la palette suivante).`);
+  }
+  const capacite = P.capaciteBobines(n ? p.taille_bobine ?? taille : taille);
+  if (n >= capacite) {
+    throw refus(409, `La palette n° ${p.numero} est pleine (${P.nomBobines(n, p.taille_bobine)}) : touchez « Terminer la palette », puis scannez cette bobine (elle ouvrira la palette suivante).`);
+  }
+  if (!n && p.taille_bobine !== taille) await connexion.query('UPDATE palettes_cosses SET taille_bobine = ? WHERE id = ?', [taille, p.id]);
+  return { ...p, taille_bobine: n ? p.taille_bobine ?? taille : taille };
+}
+
+// Quantité du ticket blanc du fournisseur (étiquette Odette), code-barres « Quantity (Q) » : « Q1782 » ou « 1782 »
+function lireQuantiteBlanche(v) {
+  const m = /^Q?\s*0*(\d{1,6})$/i.exec(String(v ?? '').trim());
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? n : null;
+}
+
+// Bobines : la quantité du ticket vert (confection) n'est pas juste. Après le ticket vert, le magasinier scanne
+// le code-barres « Quantity (Q) » du ticket blanc du fournisseur (body.quantite_reelle) : la bobine entre avec
+// cette quantité (elle remplace celle du ticket vert, sans rien noter). Sans elle, le téléphone la demande
+// (refus quantite_blanche_requise), puis renvoie le scan. Cosses et connecteurs : ticket vert seul.
+// Sortie urgente : ticket vert seul.
+async function quantiteBobine(connexion, req, imp, ticket) {
+  if (req.urgence || !ticket.cle) return;
+  const t = await typeDuTicket(connexion, imp, ticket);
+  if (t?.type !== 'bobine') return;
+  const q = lireQuantiteBlanche(req.body.quantite_reelle);
+  if (q) {
+    ticket.confection = q;
+    return;
+  }
+  // colis déjà reçu : pas de ticket blanc à demander, la réception dira « déjà reçu »
+  if (await colisDejaRecu(connexion, ticket.cle)) return;
+  throw Object.assign(
+    refus(409, `Bobine ${ticket.reference} (colis n° ${ticket.colis}) : scannez maintenant le code-barres « Quantity (Q) » du ticket blanc du fournisseur. La bobine entre avec cette quantité.`),
+    { codeMetier: 'quantite_blanche_requise' }
+  );
+}
+
+// Connecteurs en sachets (migration 046, cas rare) : mode « Sachets » sur le téléphone (body.sachet). Chaque sachet
+// (son ticket vert) entre dans le carton de sachets ouvert du magasinier, ouvert tout seul au 1er sachet, posé sur sa
+// palette de connecteurs. Une seule référence par carton, lots mélangés possibles. « Terminer le carton » le ferme.
+async function cartonSachets(connexion, req, imp, ticket, palette) {
+  const lot = C.lotComplet(ticket);
+  let [[c]] = await connexion.query(
+    "SELECT * FROM cartons WHERE import_id = ? AND statut = 'ouvert' AND ouvert_par = ? AND contenu = 'sachet' ORDER BY numero DESC LIMIT 1 FOR UPDATE",
+    [imp.id, req.utilisateur.id]
+  );
+  if (!c) {
+    const [[{ suivant }]] = await connexion.query("SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM cartons WHERE import_id = ? AND contenu = 'sachet' FOR UPDATE", [imp.id]); // cartons de sachets 1, 2… (migration 047)
+    const [r] = await connexion.query(
+      "INSERT INTO cartons (import_id, palette_id, numero, contenu, ouvert_par) VALUES (?, ?, ?, 'sachet', ?)",
+      [imp.id, palette.id, suivant, req.utilisateur.id]
+    );
+    [[c]] = await connexion.query('SELECT * FROM cartons WHERE id = ?', [r.insertId]);
+  }
+  if (c.reference) {
+    const [[{ n }]] = await connexion.query(
+      "SELECT COUNT(*) AS n FROM controles_mobile WHERE carton_id = ? AND controle = 'reception' AND resultat IN ('conforme', 'ecart_quantite', 'inconnu')",
+      [c.id]
+    );
+    if (!Number(n)) {
+      await connexion.query('UPDATE cartons SET reference = NULL, lot = NULL WHERE id = ?', [c.id]);
+      c = { ...c, reference: null, lot: null };
+    } else if (c.reference.toUpperCase() !== ticket.reference) {
+      throw refus(409, `Le carton de sachets n° ${c.numero} contient ${c.reference} : un carton n'a qu'une référence (ses lots peuvent être différents). Touchez « Terminer le carton » avant de scanner ${ticket.reference}.`);
+    }
+  }
+  return { ...c, lotComplet: lot };
 }
 
 // ---------- Contrôle 1 : réception du ticket ----------
@@ -566,6 +698,8 @@ async function controleReception(connexion, req) {
   if (!ticket) {
     return enregistrer(connexion, req, 'reception', 'ticket_illisible', { import_id: importChoisi, message: messageIllisible(req.body.qr) });
   }
+  if (imp) await familleDuScan(connexion, req, imp, ticket);
+  if (imp) await quantiteBobine(connexion, req, imp, ticket);
   const { reference, lot, quantite } = ticket;
   const base = { reference, lot, quantite_ticket: quantite, pieces: ticket.confection ?? null, ticket: ticket.cle, import_id: importChoisi };
   // Réception séparée (par défaut) : contrôle des produits, lots et écarts seulement, sans palette ni emplacement
@@ -573,8 +707,10 @@ async function controleReception(connexion, req) {
   // Cosses plates d'un import en cartons : elles entrent dans le carton ouvert du magasinier
   if (imp && base.separee) req.cartonReception = await cartonDuScan(connexion, req, imp, ticket);
   if (imp && base.separee && !req.cartonReception) {
-    const pc = await paletteConnecteur(connexion, req, imp, ticket);
+    const pc = (await paletteConnecteur(connexion, req, imp, ticket)) ?? (await paletteBobine(connexion, req, imp, ticket));
     if (pc) req.paletteReception = pc;
+    // mode « Sachets » : le sachet de connecteurs entre dans le carton de sachets, sur cette palette
+    if (pc && pc.famille !== 'bobine' && req.body.sachet === true) req.cartonReception = await cartonSachets(connexion, req, imp, ticket, pc);
   }
   if (req.cartonReception && ticket.cle) {
     // Cosse déjà reçue séparée dans cet import : on propose de la mettre dans le carton ouvert (sans la recompter)
@@ -590,7 +726,9 @@ async function controleReception(connexion, req) {
       return enregistrer(connexion, req, 'reception', 'deja_traite', {
         ...base,
         extra: { proposition_carton: { controle_id: separee.id, carton_id: k.id, numero: k.numero } },
-        message: `Cette cosse (colis n° ${ticket.colis}) est déjà reçue séparée : touchez « Mettre dans le carton ${k.numero} » si elle fait partie de ce carton.`,
+        message: k.contenu === 'sachet'
+          ? `Ce sachet (colis n° ${ticket.colis}) est déjà reçu : touchez « Mettre dans le carton ${k.numero} » s'il fait partie de ce carton de sachets.`
+          : `Cette cosse (colis n° ${ticket.colis}) est déjà reçue séparée : touchez « Mettre dans le carton ${k.numero} » si elle fait partie de ce carton.`,
       });
     }
   }
@@ -618,7 +756,7 @@ async function controleReception(connexion, req) {
       // colis d'un autre import : pas un écart de celui-ci (il sera reçu avec le sien)
       import_id: ailleurs ? null : importChoisi,
       message: ailleurs
-        ? `${reference} lot ${lot} appartient à l'import ${ailleurs.numero_livraison ?? 'n° ' + ailleurs.import_id}, pas à celui-ci : mettez ce colis de côté pour sa réception.`
+        ? `${reference} lot ${lot} appartient à l'import ${ailleurs.numero_livraison ?? 'n° ' + ailleurs.import_id}, pas à celui-ci : rien n'est enregistré. Ouvrez l'import ${ailleurs.numero_livraison ?? 'n° ' + ailleurs.import_id} pour recevoir ce colis (ou mettez-le de côté pour sa réception).`
         : importChoisi && base.separee
           ? `${reference} lot ${lot} n'est pas dans cet import : une réclamation « hors import » sera créée et il entrera au stock (si la référence est au catalogue Articles).`
           : importChoisi
@@ -862,7 +1000,7 @@ async function etatPalette(connexion, paletteId, scanne) {
     return { refus: ['import_en_attente', { ...base, message: `La palette n° ${p.numero} de l'import ${imp.numero_livraison ?? 'n° ' + imp.id} est encore ouverte : touchez « Terminer la palette » sur le téléphone de réception, puis rangez-la.` }] };
   }
   if (vue.hors_stock) {
-    return { refus: ['sans_emplacement', { ...base, message: `${nom} porte ${vue.hors_stock} cosse(s) d'une référence absente du catalogue Articles : ajoutez-la au catalogue, puis « Entrer au stock » sur le web (page Import).` }] };
+    return { refus: ['sans_emplacement', { ...base, message: `${nom} porte ${vue.hors_stock} ${p.famille === 'bobine' ? 'bobine(s)' : 'cosse(s)'} d'une référence absente du catalogue Articles : ajoutez-la au catalogue, puis « Entrer au stock » sur le web (page Import).` }] };
   }
   if (!vue.cosses) return { refus: ['deja_traite', { ...base, message: `La palette n° ${p.numero} est vide.` }] };
   return { palette: p, vue, base, nom };
@@ -872,7 +1010,7 @@ async function etatPalette(connexion, paletteId, scanne) {
 async function suggestionPalette(connexion, paletteId, scanne) {
   const e = await etatPalette(connexion, paletteId, scanne);
   if (e.refus) return e.refus;
-  const place = C.emplacementPourCarton(await occupation(connexion), await capaciteTampon(connexion));
+  const place = await placePalette(connexion, e.palette, e.vue);
   if (!place) return ['sans_emplacement', { ...e.base, message: `Aucun emplacement vide ni place tampon libre pour la palette n° ${e.palette.numero} : appelez le chef.` }];
   const niveau = R.lireCode(place.code)?.niveau ?? null;
   return ['a_ranger', {
@@ -882,18 +1020,28 @@ async function suggestionPalette(connexion, paletteId, scanne) {
   }];
 }
 
+// Emplacement de la palette (le même calcul pour la suggestion et le rangement) : palette de bobines au niveau 0,
+// palette de cosses ou de connecteurs en haut ; sinon la zone tampon ; null s'il n'y a aucune place
+async function placePalette(connexion, palette, vue, verrou = false) {
+  if (palette.famille === 'bobine') return P.emplacementPaletteBobines(await occupation(connexion, verrou), await capaciteTampon(connexion), vue.liste);
+  return C.emplacementPourCarton(await occupation(connexion, verrou), await capaciteTampon(connexion));
+}
+
 async function rangerPalette(connexion, req, paletteId, scanne, code) {
   const e = await etatPalette(connexion, paletteId, scanne);
   if (e.refus) return enregistrer(connexion, req, 'rangement', e.refus[0], { ...e.refus[1], emplacement_scanne: code });
   const { palette, vue, base, nom } = e;
   const donnees = { ...base, emplacement_scanne: code };
-  if (!R.estTampon(code) && R.typeEmplacement(code) !== 'connecteur') {
+  const bobines = palette.famille === 'bobine';
+  if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
+    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Rien n'est enregistré.` });
+  }
+  if (!bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'connecteur') {
     return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de cartons de cosses se range en haut (niveaux 3 et 4, 4 et 5 du bloc E), pas en ${code}. Rien n'est enregistré.` });
   }
   // Seul l'emplacement donné par l'application est accepté (le même calcul que la suggestion) : la palette ne se pose
   // jamais ailleurs. Si cette place a été prise entre-temps (autre palette), l'application en donne une nouvelle.
-  const occ = await occupation(connexion, true);
-  const place = C.emplacementPourCarton(occ, await capaciteTampon(connexion));
+  const place = await placePalette(connexion, palette, vue, true);
   if (!place) {
     return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Aucun emplacement vide ni place tampon libre pour ${nom} : appelez le chef. Rien n'est enregistré.` });
   }
@@ -917,7 +1065,8 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
     await connexion.query(
       `INSERT INTO placements (reception_id, emplacement, quantite, carton_id, palette_cosses_id) VALUES (?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE quantite = quantite + VALUES(quantite), carton_id = VALUES(carton_id), palette_cosses_id = VALUES(palette_cosses_id)`,
-      [receptionId, code, g.n, carton, palette.id]
+      // bobines : stock ordinaire de l'emplacement (sans marque de palette ni de carton)
+      [receptionId, code, g.n, bobines ? null : carton, bobines ? null : palette.id]
     );
   }
   await connexion.query("UPDATE cartons SET statut = 'range', emplacement = ?, date_rangement = NOW() WHERE palette_id = ?", [code, palette.id]);
@@ -928,7 +1077,7 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
     reference: premiere.reference, lot: premiere.lot, carton_id: premiere.carton_id,
     emplacements_prevus: [{ code, quantite: cosses.length }],
     extra: { palette_cosses: { ...(await P.vuePalette(connexion, { ...palette, statut: 'rangee', emplacement: code })) } },
-    message: `${nom} rangée en ${code} : ${cosses.length} cosse${cosses.length > 1 ? 's' : ''} ajoutée${cosses.length > 1 ? 's' : ''} au stock.`,
+    message: `${nom} rangée en ${code} : ${cosses.length} ${bobines ? 'bobine' : 'cosse'}${cosses.length > 1 ? 's' : ''} ajoutée${cosses.length > 1 ? 's' : ''} au stock.`,
   });
   // Un contrôle de rangement par cosse : l'avancement de l'import compte les cosses rangées
   for (const x of cosses.slice(1)) {

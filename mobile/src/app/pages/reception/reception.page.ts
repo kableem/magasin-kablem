@@ -9,7 +9,8 @@ import { addIcons } from 'ionicons';
 import {
   arrowDown, cloudOfflineOutline, scanOutline, chevronForward, chevronDown, chevronUp, play, lockClosedOutline, checkmarkDone,
   alertCircle, homeOutline, cubeOutline, flagOutline, removeCircle, addCircle, gridOutline, desktopOutline, closeOutline, downloadOutline,
-  layersOutline, checkmarkCircle, refreshOutline, arrowForward, createOutline, printOutline,
+  layersOutline, checkmarkCircle, refreshOutline, arrowForward, createOutline, printOutline, barcodeOutline,
+  discOutline, hardwareChipOutline, gitCommitOutline, swapHorizontalOutline,
 } from 'ionicons/icons';
 import { Lecture, ScannerComponent } from '../../composants/scanner.component';
 import { EnteteComponent } from '../../composants/entete.component';
@@ -18,7 +19,7 @@ import { RetourService } from '../../services/retour.service';
 import { NavigationService } from '../../services/navigation.service';
 import {
   CartonReception, PaletteCossesReception, Couleur, ETAPES_IMPORT, FinReception, ImportReception, LIBELLES_TYPE, PaletteReception, ReferenceAttendue, ResultatControle, TypePalette, codeEmplacement, nombre,
-  referenceEtLot,
+  lireQuantiteBlanche, referenceEtLot,
 } from '../../services/modeles';
 
 const TAILLES: Record<string, string> = { grande: 'grandes', moyenne: 'moyennes', petite: 'petites' };
@@ -28,16 +29,34 @@ const SUR_PALETTE: TypePalette[] = ['bobine', 'cosse'];
 const surPalette = (l: { type: string; type_cosse?: string | null }) => SUR_PALETTE.includes(l.type as TypePalette) && l.type_cosse !== 'axiale';
 const majuscule = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
+// Réception par famille (2026-12-01) : après le choix de l'import, Cosses / Connecteurs / Bobines ; chaque famille
+// n'affiche que ses outils. Un produit d'une autre famille est refusé, avec « Passer à … » (le scan continue).
+type Famille = 'cosse' | 'connecteur' | 'bobine';
+const FAMILLES_RECEPTION: { valeur: Famille; nom: string; un: string; icone: string }[] = [
+  { valeur: 'cosse', nom: 'Cosses', un: 'Une cosse', icone: 'git-commit-outline' },
+  { valeur: 'connecteur', nom: 'Connecteurs', un: 'Un connecteur', icone: 'hardware-chip-outline' },
+  { valeur: 'bobine', nom: 'Bobines', un: 'Une bobine', icone: 'disc-outline' },
+];
+const estFamille = (t: string | null | undefined): t is Famille => t === 'cosse' || t === 'connecteur' || t === 'bobine';
+const cleFamille = (importId: number) => `kablem_reception_famille_${importId}`;
+interface FamilleImport {
+  valeur: Famille; nom: string; icone: string;
+  recus: number; attendus: number; pourcent: number; complet: boolean; texteAvancement: string; unite: string;
+  ouvert: string | null; // « Palette 2 ouverte · carton 3 ouvert » (travail laissé ouvert dans cette famille)
+  mode: string | null; // cosses : « Mode Cartons » / « Mode Séparées »
+}
+
 // Ce que la caméra attend à l'étape en cours
 interface ModeScan {
-  attendu: 'ticket' | 'emplacement';
+  attendu: 'ticket' | 'emplacement' | 'quantite';
   consigne: string;
   cible: string | null;
   cibleTexte: string;
   compteur: string | null;
 }
 
-// Contrôle 1 : la réception physique d'un import, dans l'ordre d'arrivée.
+// Contrôle 1 : la réception physique d'un import. Plusieurs imports peuvent être reçus en même temps (2026-12-01) :
+// le magasinier choisit l'import dans la liste, puis scanne.
 // Les bobines et les cosses se reçoivent palette par palette, sans toucher l'écran : le scan du 1er colis
 // ouvre la palette, la palette se termine seule quand elle est pleine (6 petites, 2 moyennes, 1 grande
 // ou 10 cosses ; « Terminer la palette » pour une palette incomplète), et l'application donne un
@@ -54,9 +73,9 @@ interface ModeScan {
     <ion-content class="ion-padding">
       @if (!choisi()) {
         <!-- 1. Choisir l'import : ou scanner directement le 1er ticket, l'import à traiter s'ouvre seul -->
-        <app-scanner [actif]="!chargement() && !envoi()" attendu="ticket" consigne="1er ticket : l’import s’ouvre seul" [resultat]="resultat()" (lecture)="lireDepuisListe($event)"></app-scanner>
+        <app-scanner [actif]="!chargement() && !envoi()" attendu="ticket" [consigne]="aRecevoir().length > 1 ? 'Touchez d’abord l’import à recevoir' : '1er ticket : l’import s’ouvre seul'" [resultat]="resultat()" (lecture)="lireDepuisListe($event)"></app-scanner>
         <h2 class="titre">Quel import réceptionnez-vous ?</h2>
-        <p class="aide">Les imports se réceptionnent dans leur ordre d'arrivée : terminez le premier avant le suivant.</p>
+        <p class="aide">Touchez l'import à recevoir, puis scannez. Plusieurs imports peuvent être reçus en même temps (un magasinier sur chaque import, par exemple).</p>
         @if (chargement()) {
           <p class="k-envoi"><ion-spinner name="crescent"></ion-spinner></p>
         }
@@ -72,7 +91,7 @@ interface ModeScan {
                   @if (i.bloque) {
                     <span class="badge gris"><ion-icon name="lock-closed-outline"></ion-icon>Après {{ i.bloque_par?.numero_livraison ?? 'le précédent' }}</span>
                   } @else if (i.reception !== 'terminee') {
-                    <span class="badge vert"><ion-icon name="play"></ion-icon>À traiter maintenant</span>
+                    <span class="badge vert"><ion-icon name="play"></ion-icon>{{ i.reception === 'en_cours' ? 'En cours' : 'À recevoir' }}</span>
                   }
                 </span>
                 <small>Arrivé le {{ i.arrivee | date: 'dd/MM/yyyy' }} · {{ i.produits }} produit(s) · {{ etapes[i.etape] }}</small>
@@ -95,7 +114,7 @@ interface ModeScan {
         </ul>
       } @else if (fin()) {
         <!-- 3. Réception terminée : le ticket suivant ouvre l'import suivant -->
-        <app-scanner [actif]="!chargement() && !envoi()" attendu="ticket" consigne="Ticket de l’import suivant" (lecture)="lireApresFin($event)"></app-scanner>
+        <app-scanner [actif]="!chargement() && !envoi()" attendu="ticket" [consigne]="aRecevoir().length > 1 ? 'Retour à la liste : choisissez l’import' : 'Ticket de l’import suivant'" (lecture)="lireApresFin($event)"></app-scanner>
         @if (fin(); as f) {
           <div class="fin k-apparait" [attr.data-etape]="f.etape">
             <span class="icone"><ion-icon [name]="f.etape === 'a_valider' ? 'alert-circle' : 'checkmark-done'"></ion-icon></span>
@@ -157,6 +176,21 @@ interface ModeScan {
       } @else {
         <!-- 2. Recevoir l'import choisi : le scan en haut, toujours prêt ; le détail en dessous -->
         @if (choisi(); as i) {
+          @if (parFamille() && famille() && familles().length > 1) {
+            <!-- Réception par famille : changer de famille d'un toucher (ce qui est ouvert reste ouvert) -->
+            <nav class="choix-famille" aria-label="Famille reçue">
+              @for (f of familles(); track f.valeur) {
+                <button type="button" [attr.data-famille]="f.valeur" [class.actif]="famille() === f.valeur" [attr.aria-pressed]="famille() === f.valeur" [disabled]="occupe() || envoi()" (click)="choisirFamille(f.valeur)">
+                  <ion-icon [name]="f.icone"></ion-icon>
+                  <span class="cf-nom">{{ f.nom }}</span>
+                  <small>{{ f.complet ? '✓ ' : '' }}{{ f.texteAvancement }}</small>
+                  @if (f.ouvert && famille() !== f.valeur) {
+                    <i class="point" [attr.title]="f.ouvert" aria-label="travail ouvert"></i>
+                  }
+                </button>
+              }
+            </nav>
+          }
           <app-scanner
             [actif]="!envoi() && !occupe()"
             [attendu]="mode().attendu"
@@ -168,7 +202,60 @@ interface ModeScan {
             (lecture)="lire($event)"
           ></app-scanner>
 
-          @if (separee() && aDesPlates()) {
+          @if (bobineEnAttente(); as b) {
+            <!-- Bobine : le ticket vert est lu ; la vraie quantité vient du ticket blanc du fournisseur -->
+            <div class="ticket-blanc k-apparait" role="status">
+              <span class="pastille-blanc"><ion-icon name="barcode-outline"></ion-icon></span>
+              <span class="blanc-texte">
+                <b>Ticket vert lu · {{ b.reference }}{{ b.colis ? ' · colis n° ' + b.colis : '' }}</b>
+                <small>Scannez maintenant le code-barres <b>Quantity (Q)</b> du ticket blanc du fournisseur : la bobine entre avec cette quantité.</small>
+              </span>
+              <button type="button" class="annuler-blanc" (click)="annulerBlanc()">Annuler</button>
+            </div>
+          }
+
+          @if (autreFamille(); as a) {
+            <!-- Produit d'une autre famille : rien n'est enregistré ; « Passer à … » et ce scan continue -->
+            <div class="autre-famille k-apparait" [attr.data-famille]="a.famille" role="alert">
+              <div class="af-tete">
+                <span class="pastille-f"><ion-icon [name]="iconeFamille(a.famille)"></ion-icon></span>
+                <span class="af-texte">
+                  <b>{{ unFamille(a.famille) }} dans {{ nomFamille(famille()) }}</b>
+                  <small>Rien n'est enregistré. Passez à {{ nomFamille(a.famille) }} : ce scan continue tout seul.</small>
+                </span>
+              </div>
+              <div class="af-actions">
+                <button type="button" class="ignorer" (click)="autreFamille.set(null)">Ignorer</button>
+                <button type="button" class="passer" (click)="passerAutreFamille()"><ion-icon name="swap-horizontal-outline"></ion-icon> Passer à {{ nomFamille(a.famille) }}</button>
+              </div>
+            </div>
+          }
+
+          @if (ecranFamilles()) {
+            <!-- Réception par famille : choisir ce que l'on reçoit (ou scanner un ticket : sa famille s'ouvre) -->
+            <h2 class="titre-familles">Que recevez-vous ?</h2>
+            <p class="aide-familles">Touchez une famille, ou scannez directement un ticket : sa famille s'ouvre toute seule.</p>
+            <div class="familles">
+              @for (f of familles(); track f.valeur) {
+                <button type="button" class="tuile k-apparait" [attr.data-famille]="f.valeur" [class.complet]="f.complet" (click)="choisirFamille(f.valeur)">
+                  <span class="icone-f"><ion-icon [name]="f.icone"></ion-icon></span>
+                  <span class="tuile-texte">
+                    <b>{{ f.nom }}</b>
+                    <small><strong>{{ f.texteAvancement }}</strong> {{ f.unite }} reçu{{ f.unite === 'pièces' ? 'es' : 's' }}</small>
+                    <span class="barre-f"><i [style.width.%]="f.pourcent"></i></span>
+                    @if (f.ouvert) {
+                      <span class="etiquette-f ouvert"><ion-icon name="layers-outline"></ion-icon>{{ f.ouvert }}</span>
+                    } @else if (f.mode) {
+                      <span class="etiquette-f">{{ f.mode }}</span>
+                    }
+                  </span>
+                  <ion-icon class="fleche" [name]="f.complet ? 'checkmark-circle' : 'chevron-forward'"></ion-icon>
+                </button>
+              }
+            </div>
+          } @else {
+
+          @if (separee() && aDesPlates() && voir('cosse')) {
             <!-- Palette de cosses : des cartons neufs seulement (rangée entière en haut) ; les cosses séparées n'y vont jamais -->
             @if (modeCosses() === 'carton' && choisi()?.palette_ouverte; as pc) {
               <div class="bandeau-palette k-apparait">
@@ -204,7 +291,7 @@ interface ModeScan {
             }
           }
 
-          @if (separee() && aDesConnecteurs()) {
+          @if (separee() && aDesConnecteurs() && voir('connecteur')) {
             <!-- Connecteurs : chaque carton (ticket vert) sur une palette ; ou compléter une palette du magasin -->
             @if (choisi()?.palette_descendue; as pd) {
               <div class="bandeau-palette descendue k-apparait">
@@ -235,10 +322,52 @@ interface ModeScan {
                   <span class="compte-palette"><b>{{ choisi()!.palette_ouverte!.nb_cartons }}</b></span>
                 </div>
               }
+              <!-- Connecteurs en sachets (un ticket par sachet) : ils vont dans un carton, étiquette imprimée sur le web -->
+              @if (sachetsActif()) {
+                <div class="bandeau-palette sachets k-apparait">
+                  <span class="pastille-palette"><ion-icon name="cube-outline"></ion-icon></span>
+                  <span class="bandeau-texte">
+                    <b>Mode Sachets{{ choisi()?.carton_ouvert ? ' · carton ' + choisi()!.carton_ouvert!.numero : '' }}</b>
+                    <small>Scannez le ticket de chaque sachet, puis « Terminer le carton » : retour au mode normal.</small>
+                  </span>
+                  @if (!choisi()?.carton_ouvert) {
+                    <button type="button" class="lien" (click)="modeSachets.set(false)">Annuler</button>
+                  }
+                </div>
+              } @else {
+                <button type="button" class="ouvrir-palette sachets-btn" [disabled]="occupe() || !!choisi()?.carton_ouvert" (click)="activerSachets()">
+                  <ion-icon name="cube-outline"></ion-icon>
+                  <span><b>Sachets</b><small>Connecteurs en sachets, mis dans un carton (une étiquette pour le carton)</small></span>
+                </button>
+              }
               <button type="button" class="ouvrir-palette" [disabled]="occupe()" (click)="etapePalette.set('place')">
                 <ion-icon name="arrow-down"></ion-icon>
                 <span><b>Compléter une palette du magasin</b><small>Connecteurs : la palette s’ouvre seule au 1er carton ; ou descendez une palette pour la compléter</small></span>
               </button>
+            }
+          }
+
+          @if (separee() && choisi()?.palette_ouverte?.famille === 'bobine') {
+            <!-- Bobines : la palette ouverte (une seule taille) ; « Terminer la palette » en bas, même pleine -->
+            @if (choisi()!.palette_ouverte; as pb) {
+              <section class="palette k-carte k-apparait">
+                <div class="palette-tete">
+                  <span class="pastille-palette" [class.orange]="pb.pleine"><ion-icon name="layers-outline"></ion-icon></span>
+                  <div>
+                    <b>Palette {{ pb.numero }} · bobines</b>
+                    <small>{{ pb.pleine ? 'Pleine : touchez « Terminer la palette »' : pb.contenu + ' · une seule taille par palette' }}</small>
+                  </div>
+                  <span class="compte-palette"><b>{{ pb.cosses }}</b>/{{ pb.capacite }}</span>
+                </div>
+                <ul class="bobines">
+                  @for (b of pb.liste ?? []; track b.controle_id) {
+                    <li>
+                      <span><b class="mono">{{ b.reference }}</b> lot {{ b.lot }}{{ b.colis ? ' · colis ' + b.colis : '' }}{{ b.pieces != null ? ' · ' + nombre(b.pieces) : '' }}</span>
+                      <button type="button" class="retirer" [disabled]="occupe()" (click)="retirerBobinePalette(pb.id, b.controle_id)" aria-label="Retirer cette bobine de la palette"><ion-icon name="close-outline"></ion-icon></button>
+                    </li>
+                  }
+                </ul>
+              </section>
             }
           }
 
@@ -255,13 +384,13 @@ interface ModeScan {
           }
 
           @if (choisi()?.carton_ouvert; as k) {
-            <!-- Carton ouvert : ses cosses (une seule référence, un seul lot) -->
+            <!-- Carton ouvert : ses cosses (une seule référence, un ou plusieurs lots) -->
             <section class="palette k-carte carton-ouvert">
               <div class="palette-tete">
                 <span class="pastille-palette"><ion-icon name="cube-outline"></ion-icon></span>
                 <div>
                   <b>Carton {{ k.numero }}{{ k.palette_numero ? ' · palette ' + k.palette_numero : '' }}</b>
-                  <small>{{ k.cosses ? k.reference + ' · lot ' + k.lot + (k.pieces !== null ? ' · ' + nombre(k.pieces) + ' pièces' : '') : 'Scannez le ticket vert de la 1re cosse du carton' }}</small>
+                  <small>{{ k.cosses ? k.reference + ' · lot ' + k.lot + (k.pieces !== null ? ' · ' + nombre(k.pieces) + ' pièces' : '') : (k.contenu === 'sachet' ? 'Scannez le ticket du 1er sachet' : 'Scannez le ticket vert de la 1re cosse du carton') }}</small>
                 </div>
                 <span class="compte-palette"><b>{{ k.cosses }}</b></span>
               </div>
@@ -270,7 +399,9 @@ interface ModeScan {
                   <li>
                     <span><b class="mono">{{ x.reference }}</b>{{ x.colis ? ' · colis ' + x.colis : '' }}{{ x.pieces !== null ? ' · ' + nombre(x.pieces) : '' }}</span>
                     <span class="actions-cosse">
-                      <button type="button" class="lien" (click)="sortirDuCarton(k.id, { controle_id: x.controle_id })">Séparée</button>
+                      @if (k.contenu !== 'sachet') {
+                        <button type="button" class="lien" (click)="sortirDuCarton(k.id, { controle_id: x.controle_id })">Séparée</button>
+                      }
                       <button type="button" class="retirer" (click)="retirerCosse(k.id, x.controle_id)" aria-label="Retirer cette cosse du carton"><ion-icon name="close-outline"></ion-icon></button>
                     </span>
                   </li>
@@ -363,6 +494,9 @@ interface ModeScan {
                   En <b>Séparées</b> : scannez simplement, sans palette (elles se rangent aux niveaux 1 et 2). Les étiquettes des cartons s'imprimeront sur le web.
                 } @else {
                   <b>Scannez le ticket de chaque produit reçu</b> : l'application contrôle le produit, le lot et les quantités.
+                  @if (aDesBobines()) {
+                    Bobines : ticket vert puis ticket blanc (Quantity) ; elles vont sur une palette, une seule taille. Touchez « Terminer la palette » quand elle est complète : elle se range tout de suite avec Rangement (le ticket d'une de ses bobines, puis l'emplacement).
+                  }
                   Les produits ne sont pas encore rangés : le rangement se fera ensuite, avec <b>Rangement</b>, une fois la réception terminée.
                 }
               </p>
@@ -375,6 +509,8 @@ interface ModeScan {
                 Palette incomplète : touchez « Terminer la palette ».{{ aDesAutres() ? ' Les cosses axiales et les connecteurs se scannent sans palette, un par un.' : '' }}
               </p>
             </section>
+          }
+
           }
 
           <section class="suivi k-carte">
@@ -398,9 +534,9 @@ interface ModeScan {
               <ion-icon [name]="detailOuvert() ? 'chevron-up' : 'chevron-down'"></ion-icon>
             </button>
             @if (detailOuvert()) {
-              @if (i.palettes_cosses?.length) {
+              @if (palettesCossesVues().length) {
                 <ul class="liste-palettes">
-                  @for (p of i.palettes_cosses; track p.id) {
+                  @for (p of palettesCossesVues(); track p.id) {
                     <li class="palette-cosses">
                       <span><b>Palette {{ p.numero }}</b> · {{ p.contenu }}<small>{{ etatPaletteCosses(p) }}</small></span>
                       @if (p.statut === 'terminee' && !i.palette_ouverte?.cosses) {
@@ -423,7 +559,7 @@ interface ModeScan {
               @if (i.pieces; as pc) {
                 <p class="aide-pieces">Total de pièces annoncé par référence ; tout écart sera réclamé.</p>
                 <ul class="lignes">
-                  @for (r of pc.references; track r.reference) {
+                  @for (r of referencesVues(); track r.reference) {
                     <li [class.complet]="r.statut === 'conforme' || r.statut === 'tolere'" [class.trop]="r.statut === 'en_trop'">
                       <span><b class="mono">{{ r.reference }}</b><small>{{ types[r.type] }}{{ r.type_cosse ? ' · ' + (r.type_cosse === 'axiale' ? 'axiale' : 'plate') : '' }} · {{ r.colis }} colis{{ r.lots.length ? ' · lot ' + lotsTexte(r) : '' }}</small></span>
                       <span class="qte"><b>{{ nombre(r.recues) }}</b>/{{ nombre(r.attendues) }}</span>
@@ -432,7 +568,7 @@ interface ModeScan {
                 </ul>
               } @else {
               <ul class="lignes">
-                @for (l of i.lignes ?? []; track l.id) {
+                @for (l of lignesVues(); track l.id) {
                   <li [class.complet]="l.recus >= l.attendue">
                     <span><b class="mono">{{ l.reference }}</b> lot {{ l.lot }}<small>{{ types[l.type] }}{{ l.taille_bobine ? ' · ' + l.taille_bobine : '' }}{{ l.type_cosse ? ' · ' + (l.type_cosse === 'axiale' ? 'axiale' : 'plate') : '' }}</small></span>
                     <span class="qte"><b>{{ l.recus }}</b>/{{ l.attendue }}</span>
@@ -479,7 +615,11 @@ interface ModeScan {
             <p class="pied-info">{{ paletteCourante()!.mode === 'entiere' ? 'Scannez l’emplacement pour poser la palette.' : 'Rangez chaque ' + nomColis(paletteCourante(), false) + ' : ticket, puis emplacement.' }}</p>
           } @else {
             <div class="actions">
-              @if (separee() && choisi()!.carton_ouvert) {
+              @if (ecranFamilles()) {
+                <ion-button expand="block" class="suivant" [class.k-btn-principal]="toutRecu()" [class.k-btn-clair]="!toutRecu()" [disabled]="termine() || !choisi()!.avancement.recus" (click)="confirmerFin()">
+                  <ion-icon slot="start" name="flag-outline"></ion-icon> Terminer la réception
+                </ion-button>
+              } @else if (separee() && choisi()!.carton_ouvert) {
                 @if (choisi()!.palette_ouverte; as pc) {
                   <ion-button class="k-btn-clair fin-btn" [disabled]="occupe()" (click)="terminerPaletteCosses()">
                     <ion-icon slot="start" name="grid-outline"></ion-icon> Fin palette {{ pc.numero }}
@@ -553,6 +693,18 @@ interface ModeScan {
           </div>
         </div>
 
+        @if (parFamille() && familles().length > 1) {
+          <ul class="bilan-familles">
+            @for (f of familles(); track f.valeur) {
+              <li [attr.data-famille]="f.valeur" [class.ok]="f.complet">
+                <ion-icon [name]="f.icone"></ion-icon>
+                <span>{{ f.nom }}</span>
+                <b>{{ f.texteAvancement }}</b><small>{{ f.unite }}</small>
+                <ion-icon class="etat-f" [name]="f.complet ? 'checkmark-circle' : 'alert-circle'"></ion-icon>
+              </li>
+            }
+          </ul>
+        }
         @if (!sansEcart(i)) {
           <ul class="puces">
             @for (r of horsTolerance(i); track r.reference) {
@@ -712,6 +864,60 @@ interface ModeScan {
     .modes-cosses button ion-icon { font-size: 20px; }
     .modes-cosses button.actif:first-child { color: #fff; background: var(--k-orange); }
     .modes-cosses button.actif:last-child { color: #fff; background: var(--k-marine); }
+    /* Réception par famille : couleurs (comme le plan des emplacements sur le web) */
+    [data-famille='cosse'] { --f: #b8661a; --f-clair: #fff1e0; --f-fonce: #7a3f08; }
+    [data-famille='connecteur'] { --f: #6d3fc4; --f-clair: #f1ebfd; --f-fonce: #43207f; }
+    [data-famille='bobine'] { --f: #1a5bb5; --f-clair: #e7f0fc; --f-fonce: #0f3a78; }
+    .titre-familles { margin: 18px 2px 2px; font-size: 21px; font-weight: 900; color: var(--k-nuit); }
+    .aide-familles { margin: 0 2px 12px; font-size: 14px; line-height: 1.4; color: var(--k-gris); }
+    .familles { display: grid; gap: 12px; }
+    .tuile { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 96px; padding: 14px 14px 14px 18px; font: inherit; text-align: left; color: var(--k-texte); background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 22px; box-shadow: var(--k-ombre); overflow: hidden; }
+    .tuile::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 7px; background: var(--f); }
+    .tuile:active { transform: scale(0.985); }
+    .icone-f { flex: none; display: grid; place-items: center; width: 58px; height: 58px; font-size: 32px; color: var(--f); background: var(--f-clair); border-radius: 18px; }
+    .tuile-texte { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .tuile-texte > b { font-size: 20px; font-weight: 900; color: var(--k-nuit); }
+    .tuile-texte > small { font-size: 13.5px; color: var(--k-gris); }
+    .tuile-texte > small strong { font-size: 15px; color: var(--f-fonce); }
+    .barre-f { display: block; height: 7px; background: #edf0f6; border-radius: 99px; overflow: hidden; }
+    .barre-f i { display: block; height: 100%; background: var(--f); border-radius: 99px; transition: width 0.3s; }
+    .etiquette-f { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding: 3px 10px; font-size: 12px; font-weight: 800; color: var(--f-fonce); background: var(--f-clair); border-radius: 99px; }
+    .etiquette-f.ouvert { color: #8a4b00; background: var(--k-orange-clair); }
+    .tuile .fleche { flex: none; font-size: 24px; color: var(--f); }
+    .tuile.complet .fleche { color: var(--k-vert); font-size: 28px; }
+    .choix-famille { display: flex; gap: 6px; margin-bottom: 10px; padding: 5px; background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 18px; box-shadow: var(--k-ombre); }
+    .choix-famille button { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 58px; padding: 6px 4px; font: inherit; color: var(--k-gris); background: none; border: 0; border-radius: 14px; }
+    .choix-famille button ion-icon { font-size: 20px; color: var(--f); }
+    .choix-famille .cf-nom { font-size: 13.5px; font-weight: 800; }
+    .choix-famille small { font-size: 11.5px; font-weight: 600; }
+    .choix-famille button.actif { color: #fff; background: var(--f); box-shadow: 0 6px 14px -8px var(--f); }
+    .choix-famille button.actif ion-icon { color: #fff; }
+    .choix-famille .point { position: absolute; top: 6px; right: 10px; width: 9px; height: 9px; background: var(--k-orange); border: 2px solid var(--k-surface); border-radius: 50%; }
+    .autre-famille { margin-top: 10px; padding: 12px; background: var(--k-surface); border: 2px solid var(--f); border-radius: 20px; box-shadow: var(--k-ombre-forte); }
+    .af-tete { display: flex; align-items: center; gap: 12px; }
+    .pastille-f { flex: none; display: grid; place-items: center; width: 46px; height: 46px; font-size: 26px; color: #fff; background: var(--f); border-radius: 14px; }
+    .af-texte { display: flex; flex-direction: column; gap: 2px; }
+    .af-texte b { font-size: 16px; color: var(--k-nuit); }
+    .af-texte small { font-size: 13px; line-height: 1.35; color: var(--k-texte); }
+    .af-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .af-actions button { min-height: 48px; padding: 0 16px; font: inherit; font-size: 15px; font-weight: 800; border-radius: 14px; border: 0; }
+    .af-actions .ignorer { color: var(--k-marine); background: var(--k-fond); border: 1px solid var(--k-bord); }
+    .af-actions .passer { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: #fff; background: var(--f); }
+    .af-actions .passer ion-icon { font-size: 20px; }
+    .bilan-familles { list-style: none; margin: 4px 0 10px; padding: 0; display: grid; gap: 6px; }
+    .bilan-familles li { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--f-clair); border-radius: 12px; }
+    .bilan-familles li > ion-icon:first-child { font-size: 20px; color: var(--f); }
+    .bilan-familles li span { flex: 1; font-weight: 800; color: var(--f-fonce); }
+    .bilan-familles li b { font-size: 16px; color: var(--k-nuit); }
+    .bilan-familles li small { color: var(--k-gris); }
+    .bilan-familles .etat-f { font-size: 20px; color: var(--k-orange); }
+    .bilan-familles li.ok .etat-f { color: var(--k-vert); }
+    .ticket-blanc { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; background: #fff; border: 2px dashed var(--k-marine); border-radius: 18px; box-shadow: var(--k-ombre); }
+    .pastille-blanc { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 14px; background: var(--k-nuit); color: #fff; font-size: 26px; }
+    .blanc-texte { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .blanc-texte > b { font-size: 15px; color: var(--k-nuit); overflow-wrap: anywhere; }
+    .blanc-texte small { font-size: 13px; line-height: 1.35; color: var(--k-texte); }
+    .annuler-blanc { flex: none; min-height: 44px; padding: 0 14px; font: inherit; font-size: 14px; font-weight: 700; color: var(--k-marine); background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 999px; }
     .question-mode { margin: 12px 0 0; padding: 10px 12px; font-size: 14.5px; color: #7a4600; background: var(--k-orange-clair); border-radius: 12px; }
     .aide-mode { display: block; margin: 6px 4px 0; color: var(--k-gris); font-size: 13px; }
     .carton-ouvert { border: 2px solid var(--k-orange); }
@@ -722,6 +928,9 @@ interface ModeScan {
     .bandeau-texte small { font-size: 12.5px; color: #cfd6ee; }
     .bandeau-palette .compte-palette b { color: #fff; }
     .bandeau-palette.descendue { background: linear-gradient(150deg, #f08a24, #b35600); }
+    .bandeau-palette.sachets { background: linear-gradient(150deg, #6d3fc4, #43207f); }
+    .bandeau-palette.sachets .lien { color: #fff; font-weight: 800; }
+    .sachets-btn ion-icon { color: #6d3fc4; }
     .bandeau-palette.descendue .lien { color: #fff; font-weight: 800; }
     .ouvrir-palette { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 10px; padding: 10px 12px; font: inherit; text-align: left; color: var(--k-marine); background: var(--k-surface); border: 2px dashed var(--k-bord); border-radius: 18px; }
     .ouvrir-palette ion-icon { flex: none; font-size: 24px; }
@@ -758,6 +967,8 @@ export class ReceptionPage implements ViewWillEnter {
   readonly envoi = signal(false);
   readonly occupe = signal(false); // action sur une palette en cours
   readonly session = signal<Couleur[]>([]);
+  // Imports dont la réception n'est pas terminée : tous ouverts en même temps
+  readonly aRecevoir = computed(() => this.imports().filter((x) => !x.bloque && x.reception !== 'terminee'));
   // Palette divisée : ticket du colis scanné, en attente du scan de son emplacement
   readonly ticketDivise = signal<{ texte: string; manuel: boolean; ticket: string; emplacement: string } | null>(null);
   // Réponse de « Terminer la palette » (motif de l'emplacement choisi, zone tampon)
@@ -765,6 +976,10 @@ export class ReceptionPage implements ViewWillEnter {
 
   // Ticket faux (import par référence) : 1) QR du colis, 2) quantité réelle, 3) étiquette imprimée puis scannée
 
+
+  // Bobine : ticket vert lu, en attente du code-barres « Quantity (Q) » du ticket blanc du fournisseur
+  // (la quantité du ticket vert n'est pas juste : la bobine entre avec celle du ticket blanc)
+  readonly bobineEnAttente = signal<{ l: Lecture; palette?: number | 'nouvelle'; reference: string; colis: number | null } | null>(null);
 
   // Réception séparée (par défaut) : contrôle seulement, sans palette ; le rangement vient après la validation
   readonly separee = computed(() => this.choisi()?.mode_reception !== 'palette');
@@ -783,8 +998,165 @@ export class ReceptionPage implements ViewWillEnter {
   // Connecteurs : sans palette ; bobines et cosses : palette par palette
   readonly aDesAutres = computed(() => this.attendus().some((l) => !surPalette(l)));
   readonly aDesPalettes = computed(() => this.attendus().some((l) => surPalette(l)));
+  readonly aDesBobines = computed(() => this.attendus().some((l) => l.type === 'bobine'));
+
+  // ---------- Réception par famille ----------
+  readonly famille = signal<Famille | null>(null);
+  // Produit scanné d'une autre famille : en attente de « Passer à … »
+  readonly autreFamille = signal<{ l: Lecture; famille: Famille } | null>(null);
+  // Familles de l'import (dans l'ordre Cosses, Connecteurs, Bobines), avec l'avancement et ce qui est ouvert
+  readonly familles = computed<FamilleImport[]>(() => {
+    const i = this.choisi();
+    if (!i) return [];
+    const lignes = i.lignes ?? [];
+    const refs = i.pieces?.references ?? [];
+    const presentes = new Set<Famille>();
+    for (const l of [...lignes, ...refs]) if (estFamille(l.type)) presentes.add(l.type);
+    if (i.a_des_connecteurs || i.palette_descendue) presentes.add('connecteur');
+    const palettes = (i.palettes_cosses ?? []).filter((p) => p.statut === 'ouverte' && p.ouverte_par_moi);
+    const cartons = (i.cartons ?? []).filter((c) => c.statut === 'ouvert' && c.ouvert_par_moi);
+    for (const p of palettes) presentes.add(estFamille(p.famille) ? p.famille : 'cosse');
+    for (const c of cartons) presentes.add(c.contenu === 'sachet' ? 'connecteur' : 'cosse');
+    return FAMILLES_RECEPTION.filter((f) => presentes.has(f.valeur)).map((f) => {
+      const [recus, attendus] = i.pieces
+        ? refs.filter((r) => r.type === f.valeur).reduce(([a, b], r) => [a + r.recues, b + r.attendues], [0, 0])
+        : lignes.filter((l) => l.type === f.valeur).reduce(([a, b], l) => [a + l.recus, b + l.attendue], [0, 0]);
+      const ouvert = [
+        ...palettes.filter((p) => (estFamille(p.famille) ? p.famille : 'cosse') === f.valeur).map((p) => `Palette ${p.numero} ouverte`),
+        ...cartons.filter((c) => (c.contenu === 'sachet' ? 'connecteur' : 'cosse') === f.valeur).map((c) => `${c.contenu === 'sachet' ? 'Carton de sachets' : 'Carton'} ${c.numero} ouvert`),
+      ].join(' · ');
+      const mode = f.valeur === 'cosse' && this.modeCosses() ? (this.modeCosses() === 'carton' ? 'Mode Cartons' : 'Mode Séparées') : null;
+      return {
+        valeur: f.valeur, nom: f.nom, icone: f.icone, recus, attendus,
+        pourcent: attendus ? Math.min(100, Math.round((100 * recus) / attendus)) : 0,
+        complet: attendus > 0 && recus >= attendus,
+        texteAvancement: i.pieces ? `${nombre(recus)}/${nombre(attendus)}` : `${recus}/${attendus}`,
+        unite: i.pieces ? 'pièces' : 'colis', ouvert: ouvert || null, mode,
+      };
+    });
+  });
+  // Réception séparée (par défaut) : la réception se fait famille par famille
+  readonly parFamille = computed(() => this.separee() && this.familles().length > 0);
+  // Plusieurs familles et aucune choisie : l'écran des familles
+  readonly ecranFamilles = computed(() => this.parFamille() && !this.famille() && this.familles().length > 1);
+  // Détail de la réception : la famille ouverte seulement
+  readonly lignesVues = computed(() => (this.choisi()?.lignes ?? []).filter((l) => this.dansFamille(l.type)));
+  readonly referencesVues = computed(() => (this.choisi()?.pieces?.references ?? []).filter((r) => this.dansFamille(r.type)));
+  readonly palettesCossesVues = computed(() => (this.choisi()?.palettes_cosses ?? []).filter((p) => this.dansFamille(p.famille ?? 'cosse')));
+
+  private dansFamille(type: string | null | undefined): boolean {
+    const f = this.famille();
+    return !this.parFamille() || !f || type === f;
+  }
+
+  // Les outils d'une famille ne s'affichent que dans cette famille
+  voir(f: Famille): boolean {
+    return !this.parFamille() || !this.famille() || this.famille() === f;
+  }
+
+  nomFamille(f: Famille | null): string {
+    return FAMILLES_RECEPTION.find((x) => x.valeur === f)?.nom ?? '';
+  }
+
+  unFamille(f: Famille): string {
+    return FAMILLES_RECEPTION.find((x) => x.valeur === f)?.un ?? '';
+  }
+
+  iconeFamille(f: Famille): string {
+    return FAMILLES_RECEPTION.find((x) => x.valeur === f)?.icone ?? 'cube-outline';
+  }
+
+  // Famille du produit de ce ticket, d'après l'import (null : référence inconnue de l'import)
+  private familleDuTicket(texte: string): Famille | null {
+    const { reference } = referenceEtLot(texte);
+    const l = this.attendus().find((x) => x.reference.toUpperCase() === reference);
+    return l && estFamille(l.type) ? l.type : null;
+  }
+
+  // À l'ouverture de l'import : la dernière famille choisie, ou la seule famille de l'import ; sinon l'écran des familles
+  private async initFamille(): Promise<void> {
+    const i = this.choisi();
+    if (!i || !this.separee()) return;
+    const liste = this.familles().map((f) => f.valeur);
+    let f: string | null = null;
+    try {
+      f = localStorage.getItem(cleFamille(i.id));
+    } catch {
+      f = null;
+    }
+    const choisie: Famille | null = estFamille(f) && liste.includes(f) ? f : liste.length === 1 ? liste[0] : null;
+    if (choisie) {
+      this.famille.set(choisie);
+      await this.rafraichir();
+    }
+  }
+
+  async choisirFamille(f: Famille): Promise<void> {
+    const i = this.choisi();
+    if (!i || this.famille() === f) return;
+    this.famille.set(f);
+    try {
+      localStorage.setItem(cleFamille(i.id), f);
+    } catch {
+      // stockage indisponible : la famille reste choisie pour cette fois
+    }
+    this.autreFamille.set(null);
+    this.scanEnAttente.set(null);
+    this.etapePalette.set(null);
+    if (f !== 'connecteur') this.modeSachets.set(false);
+    this.resultat.set(null);
+    await this.rafraichir();
+  }
+
+  // Retour à l'écran des familles (« Retour ») : ce qui est ouvert reste ouvert
+  private quitterFamille(): void {
+    const i = this.choisi();
+    this.famille.set(null);
+    this.autreFamille.set(null);
+    this.modeSachets.set(false);
+    this.resultat.set(null);
+    try {
+      if (i) localStorage.removeItem(cleFamille(i.id));
+    } catch {
+      // rien
+    }
+    void this.rafraichir();
+  }
+
+  // Ticket scanné sur l'écran des familles : sa famille s'ouvre, puis il est reçu
+  private async lireDepuisFamilles(l: Lecture): Promise<void> {
+    const f = this.familleDuTicket(l.texte);
+    if (!f) {
+      this.resultat.set({ ...erreurLocale(new HttpErrorResponse({ status: 409, error: { message: "Cette référence n'est pas dans l'import : touchez d'abord la famille du produit, puis rescannez le ticket." } })), titre: 'Choisissez la famille' });
+      this.retour.signaler('orange');
+      return;
+    }
+    await this.choisirFamille(f);
+    this.lire(l);
+  }
+
+  // Produit d'une autre famille : rien n'est enregistré ; la bande propose « Passer à … »
+  private signalerAutreFamille(l: Lecture, f: Famille): void {
+    this.autreFamille.set({ l, famille: f });
+    this.resultat.set({
+      ...erreurLocale(new HttpErrorResponse({ status: 409, error: { message: `${this.unFamille(f)} : vous êtes dans ${this.nomFamille(this.famille())}. Touchez « Passer à ${this.nomFamille(f)} » : le scan continue.` } })),
+      couleur: 'orange', titre: this.famille() ? `Ce n'est pas ${this.unFamille(this.famille()!).toLowerCase()}` : 'Autre famille',
+    });
+    this.retour.signaler('orange');
+  }
+
+  async passerAutreFamille(): Promise<void> {
+    const a = this.autreFamille();
+    if (!a) return;
+    this.autreFamille.set(null);
+    await this.choisirFamille(a.famille);
+    this.lire(a.l);
+  }
   // Cosses plates : mode « Cartons » ou « Séparées », gardé (par import) jusqu'au prochain changement
   readonly modeCosses = signal<'carton' | 'separe' | null>(null);
+  // Connecteurs en sachets : actif jusqu'à « Terminer le carton », puis retour au mode normal
+  readonly modeSachets = signal(false);
+  readonly sachetsActif = computed(() => this.modeSachets() || this.choisi()?.carton_ouvert?.contenu === 'sachet');
   // Connecteurs : 'place' = scanner l'étiquette de la palette à compléter ; 'remettre' = la remettre à sa place
   readonly etapePalette = signal<'place' | 'remettre' | null>(null);
   readonly aDesConnecteurs = computed(() => !!this.choisi()?.a_des_connecteurs || !!this.choisi()?.palette_descendue || this.attendus().some((l) => l.type === 'connecteur'));
@@ -804,8 +1176,15 @@ export class ReceptionPage implements ViewWillEnter {
 
   readonly mode = computed<ModeScan>(() => {
     const i = this.choisi();
+    if (this.ecranFamilles()) {
+      return { attendu: 'ticket', cible: null, cibleTexte: '', compteur: null, consigne: 'Scannez un ticket : sa famille s’ouvre' };
+    }
     const p = this.paletteCourante();
     const pd = i?.palette_descendue;
+    const b = this.bobineEnAttente();
+    if (b) {
+      return { attendu: 'quantite', cible: null, cibleTexte: '', compteur: null, consigne: 'Ticket blanc : code-barres Quantity (Q)' };
+    }
     if (this.etapePalette() === 'place' && !pd) {
       return { attendu: 'emplacement', cible: null, cibleTexte: '', compteur: null, consigne: 'Étiquette de la place de la palette à compléter' };
     }
@@ -834,14 +1213,24 @@ export class ReceptionPage implements ViewWillEnter {
     const k = i?.carton_ouvert;
     if (k) {
       const pal = i?.palette_ouverte;
-      return { attendu: 'ticket', cible: null, cibleTexte: '', compteur: `${pal ? 'P' + pal.numero + ' · ' : ''}C${k.numero} · ${k.cosses}`, consigne: `Cosse ${k.cosses + 1} · carton ${k.numero}${pal ? ' · palette ' + pal.numero : ''}` };
+      return { attendu: 'ticket', cible: null, cibleTexte: '', compteur: `${pal ? 'P' + pal.numero + ' · ' : ''}C${k.numero} · ${k.cosses}`, consigne: `${k.contenu === 'sachet' ? 'Sachet' : 'Cosse'} ${k.cosses + 1} · carton ${k.numero}${pal ? ' · palette ' + pal.numero : ''}` };
+    }
+    if (this.sachetsActif()) {
+      return { attendu: 'ticket', cible: null, cibleTexte: '', compteur: null, consigne: 'Sachets : ticket du 1er sachet' };
     }
     const pal = this.separee() ? i?.palette_ouverte : null;
+    if (pal?.famille === 'bobine') {
+      return {
+        attendu: 'ticket', cible: null, cibleTexte: '', compteur: `P${pal.numero} · ${pal.cosses}/${pal.capacite}`,
+        consigne: pal.pleine ? `Palette ${pal.numero} pleine : terminez-la` : `Bobine ${pal.cosses + 1} · palette ${pal.numero}`,
+      };
+    }
     if (pal) {
       return { attendu: 'ticket', cible: null, cibleTexte: '', compteur: `P${pal.numero} · ${pal.cosses}`, consigne: `Ticket vert · palette ${pal.numero}` };
     }
     return {
-      attendu: 'ticket', cible: null, cibleTexte: '', compteur: i ? (i.pieces ? `${nombre(i.avancement.recus)}/${nombre(i.avancement.attendus)}` : `${i.avancement.recus}/${i.avancement.attendus}`) : null,
+      // réception par famille : l'avancement de la famille ouverte ; sinon celui de tout l'import
+      attendu: 'ticket', cible: null, cibleTexte: '', compteur: this.familles().find((f) => this.parFamille() && f.valeur === this.famille())?.texteAvancement ?? (i ? (i.pieces ? `${nombre(i.avancement.recus)}/${nombre(i.avancement.attendus)}` : `${i.avancement.recus}/${i.avancement.attendus}`) : null),
       consigne: this.toutRecu() ? 'Tout est reçu' : !this.separee() && this.aDesPalettes() ? '1er colis de la palette suivante' : 'Ticket vert du produit',
     };
   });
@@ -850,7 +1239,8 @@ export class ReceptionPage implements ViewWillEnter {
     addIcons({
       arrowDown, cloudOfflineOutline, scanOutline, chevronForward, chevronDown, chevronUp, play, lockClosedOutline, checkmarkDone,
       alertCircle, homeOutline, cubeOutline, flagOutline, removeCircle, addCircle, gridOutline, desktopOutline, closeOutline, downloadOutline,
-      layersOutline, checkmarkCircle, refreshOutline, arrowForward, createOutline, printOutline,
+      layersOutline, checkmarkCircle, refreshOutline, arrowForward, createOutline, printOutline, barcodeOutline,
+      discOutline, hardwareChipOutline, gitCommitOutline, swapHorizontalOutline,
     });
   }
 
@@ -916,31 +1306,44 @@ export class ReceptionPage implements ViewWillEnter {
     this.erreur.set('');
     this.choisi.set(i);
     this.modeCosses.set(lireMode(i.id));
+    this.modeSachets.set(false);
     this.scanEnAttente.set(null);
+    this.bobineEnAttente.set(null);
     this.fin.set(null);
     this.termine.set(false);
     this.resultat.set(null);
     this.enAttente.set(null);
     this.ticketDivise.set(null);
+    this.famille.set(null);
+    this.autreFamille.set(null);
     await this.rafraichir();
+    await this.initFamille();
   }
 
   // « Retour » et retour du téléphone : d'abord la feuille ouverte ou le scan commencé, puis la liste des imports
   precedent(): void {
     if (this.confirmation()) this.confirmation.set(false);
+    else if (this.bobineEnAttente()) this.annulerBlanc();
     else if (this.ticketDivise()) this.ticketDivise.set(null);
+    else if (this.autreFamille()) this.autreFamille.set(null);
+    else if (this.parFamille() && this.famille() && this.familles().length > 1) this.quitterFamille();
     else this.retourListe();
   }
 
-  // Ticket scanné depuis la liste : on ouvre l'import à traiter maintenant (ordre d'arrivée), puis on le reçoit
+  // Ticket scanné depuis la liste : un seul import à recevoir, il s'ouvre et le ticket est reçu ;
+  // plusieurs imports à recevoir : le magasinier touche d'abord l'import (plusieurs imports en même temps, 2026-12-01)
   async lireDepuisListe(l: Lecture): Promise<void> {
     if (this.envoi()) return;
-    const i = this.imports().find((x) => !x.bloque && x.reception !== 'terminee');
-    if (!i) {
-      this.resultat.set({ ...erreurLocale(new HttpErrorResponse({ status: 409, error: { message: this.imports().length ? "Aucun import n'est ouvert à la réception : terminez d'abord le plus ancien." : 'Aucun import en attente de réception.' } })), titre: 'Aucun import à recevoir' });
-      this.retour.signaler('rouge');
+    const liste = this.aRecevoir();
+    if (liste.length !== 1) {
+      const message = liste.length
+        ? `${liste.length} imports sont à recevoir : touchez d'abord l'import dans la liste, puis scannez ce ticket.`
+        : 'Aucun import en attente de réception.';
+      this.resultat.set({ ...erreurLocale(new HttpErrorResponse({ status: 409, error: { message } })), titre: liste.length ? "Choisissez l'import" : 'Aucun import à recevoir' });
+      this.retour.signaler(liste.length ? 'orange' : 'rouge');
       return;
     }
+    const i = liste[0];
     await this.choisir(i);
     if (this.choisi()) this.lire(l);
   }
@@ -955,6 +1358,7 @@ export class ReceptionPage implements ViewWillEnter {
   }
 
   retourListe(): void {
+    this.bobineEnAttente.set(null);
     this.choisi.set(null);
     this.fin.set(null);
     this.resultat.set(null);
@@ -967,7 +1371,7 @@ export class ReceptionPage implements ViewWillEnter {
     const i = this.choisi();
     if (!i) return;
     try {
-      this.choisi.set(await this.controles.receptionImport(i.id));
+      this.choisi.set(await this.controles.receptionImport(i.id, this.famille() ?? undefined));
     } catch {
       // hors ligne : on garde le dernier état
     }
@@ -1038,6 +1442,8 @@ export class ReceptionPage implements ViewWillEnter {
 
   // Un seul point d'entrée pour la caméra : l'étape en cours décide de ce que veut dire le QR
   lire(l: Lecture): void {
+    if (this.ecranFamilles()) return void this.lireDepuisFamilles(l);
+    if (this.bobineEnAttente()) return this.lireBlanc(l);
     const pd = this.choisi()?.palette_descendue;
     if (this.etapePalette() === 'place' && !pd) return void this.completer(l);
     if (pd && this.etapePalette() === 'remettre') return void this.remettre(pd, l);
@@ -1091,15 +1497,32 @@ export class ReceptionPage implements ViewWillEnter {
   }
 
   // Scan d'une bobine ou d'une cosse sur une palette (ouverte toute seule si besoin), ou d'un connecteur (sans palette)
-  async scanner(l: Lecture, palette?: number | 'nouvelle'): Promise<void> {
+  // quantite : bobine, quantité lue sur le ticket blanc (sans elle, le ticket blanc est demandé d'abord)
+  async scanner(l: Lecture, palette?: number | 'nouvelle', quantite?: number): Promise<void> {
     const i = this.choisi();
     if (!i || this.envoi()) return;
+    // Réception par famille : un produit d'une autre famille est refusé ici (marche aussi sans réseau)
+    if (quantite === undefined && this.parFamille() && this.famille()) {
+      const f = this.familleDuTicket(l.texte);
+      if (f && f !== this.famille()) {
+        this.signalerAutreFamille(l, f);
+        return;
+      }
+    }
+    this.autreFamille.set(null);
+    // Bobine : après le ticket vert, le code-barres « Quantity (Q) » du ticket blanc (marche aussi sans réseau)
+    if (quantite === undefined && this.estBobine(l.texte) && !this.controles.dejaEnAttente(l.texte, i.id)) {
+      this.attendreBlanc(l, palette);
+      return;
+    }
     this.envoi.set(true);
     this.retour.lu();
+    let pal = palette;
     try {
       if (palette !== undefined) {
         const id = palette === 'nouvelle' ? (await this.controles.ouvrirPalette(i.id)).id : palette;
-        const r = await this.controles.receptionPalette(l.texte, l.manuel, i.id, id);
+        pal = id;
+        const r = await this.controles.receptionPalette(l.texte, l.manuel, i.id, id, quantite);
         // palette pleine : elle se termine toute seule, l'emplacement s'affiche (un seul son, celui de la palette)
         if (r.couleur !== 'vert' || !r.palette?.pleine) this.afficher(r);
         else {
@@ -1126,7 +1549,7 @@ export class ReceptionPage implements ViewWillEnter {
           this.retour.signaler('rouge');
           return;
         }
-        const r = await this.controles.reception(l.texte, l.manuel, i.id, this.modeCosses() ?? undefined);
+        const r = await this.controles.reception(l.texte, l.manuel, i.id, this.modeCosses() ?? undefined, quantite, this.sachetsActif(), (this.parFamille() && this.famille()) || undefined);
         if (r.etat === 'fait') this.afficher(r.resultat);
         else {
           // Pas de réseau : le ticket est bien scanné et gardé ; la bande orange le dit tout de suite
@@ -1142,6 +1565,12 @@ export class ReceptionPage implements ViewWillEnter {
         this.scanEnAttente.set(l);
         this.resultat.set(null);
         this.retour.signaler('orange');
+      } else if (err.error?.code === 'mauvaise_famille' && estFamille(err.error?.famille)) {
+        // produit d'une autre famille (connu du catalogue) : « Passer à … »
+        this.signalerAutreFamille(l, err.error.famille);
+      } else if (err.error?.code === 'quantite_blanche_requise') {
+        // bobine que le téléphone ne connaissait pas (hors import) : le ticket blanc est demandé, puis ce scan continue
+        this.attendreBlanc(l, pal);
       } else {
         this.resultat.set(erreurLocale(err));
         this.retour.signaler('rouge');
@@ -1150,6 +1579,42 @@ export class ReceptionPage implements ViewWillEnter {
       this.envoi.set(false);
       await this.rafraichir();
     }
+  }
+
+  // Le ticket est-il celui d'un colis de bobine de l'import ? (QR du bas du ticket vert : 5 morceaux)
+  private estBobine(texte: string): boolean {
+    if (texte.split(';').length !== 5) return false;
+    const { reference } = referenceEtLot(texte);
+    return this.attendus().some((x) => x.type === 'bobine' && x.reference.toUpperCase() === reference);
+  }
+
+  // Bobine : le ticket vert est gardé, la caméra attend le code-barres « Quantity (Q) » du ticket blanc
+  private attendreBlanc(l: Lecture, palette?: number | 'nouvelle'): void {
+    const morceaux = l.texte.split(';').map((x) => x.trim());
+    const colis = morceaux.length === 5 ? Number(morceaux[2]) || null : null;
+    this.bobineEnAttente.set({ l, palette, reference: referenceEtLot(l.texte).reference, colis });
+    this.resultat.set(null);
+    this.retour.signaler('orange');
+  }
+
+  // Code-barres « Quantity (Q) » du ticket blanc lu : la bobine part avec cette quantité
+  private lireBlanc(l: Lecture): void {
+    const b = this.bobineEnAttente();
+    const q = lireQuantiteBlanche(l.texte);
+    if (!b) return;
+    if (!q) {
+      this.resultat.set({ ...erreurLocale(new HttpErrorResponse({ status: 400, error: { message: 'Ce code-barres n’est pas la quantité : scannez celui sous « Quantity (Q) » sur le ticket blanc du fournisseur.' } })), titre: 'Pas la quantité' });
+      this.retour.signaler('rouge');
+      return;
+    }
+    this.bobineEnAttente.set(null);
+    void this.scanner(b.l, b.palette, q);
+  }
+
+  // Annuler : le ticket vert lu est oublié (rien n'est reçu), on rescanne un ticket vert
+  annulerBlanc(): void {
+    this.bobineEnAttente.set(null);
+    this.resultat.set(null);
   }
 
   private afficher(r: ResultatControle): void {
@@ -1233,7 +1698,7 @@ export class ReceptionPage implements ViewWillEnter {
     if (mode === 'separe' && (ouvert || (coupure && this.modeCosses() === 'carton'))) {
       let fait = false;
       await this.agir(async () => {
-        const r = await this.controles.actionReception('/mobile/cartons/terminer-ouvert', i.id, 'Terminer le carton ouvert');
+        const r = await this.controles.actionReception('/mobile/cartons/terminer-ouvert', i.id, 'Terminer le carton ouvert', { contenu: i.carton_ouvert?.contenu ?? 'cosse' });
         fait = true;
         this.resultatAction(r, ouvert ? `Carton ${ouvert.numero} terminé` : 'Carton terminé', 'Mode Séparées · carton gardé',
           'Pas de réseau : le carton ouvert sera terminé au retour du Wi-Fi, avant les cosses séparées scannées ensuite.');
@@ -1270,10 +1735,20 @@ export class ReceptionPage implements ViewWillEnter {
     const k = i?.carton_ouvert;
     if (!i || !k) return;
     void this.agir(async () => {
-      const r = await this.controles.actionReception('/mobile/cartons/terminer-ouvert', i.id, 'Terminer le carton ouvert');
+      const r = await this.controles.actionReception('/mobile/cartons/terminer-ouvert', i.id, 'Terminer le carton ouvert', { contenu: i.carton_ouvert?.contenu ?? 'cosse' });
+      this.modeSachets.set(false); // carton de sachets terminé : retour au mode normal (tickets des cartons de connecteurs)
       this.resultatAction(r, `Carton ${k.numero} terminé`, 'Fin du carton gardée sur le téléphone',
-        'Pas de réseau : le carton sera terminé au retour du Wi-Fi ; la prochaine cosse ouvrira le carton suivant.');
+        k.contenu === 'sachet'
+          ? 'Pas de réseau : le carton de sachets sera terminé au retour du Wi-Fi ; retour au mode normal.'
+          : 'Pas de réseau : le carton sera terminé au retour du Wi-Fi ; la prochaine cosse ouvrira le carton suivant.');
     }, 'Carton non terminé');
+  }
+
+  // « Sachets » : les sachets scannés ensuite vont dans un carton de sachets (ouvert au 1er sachet)
+  activerSachets(): void {
+    this.modeSachets.set(true);
+    this.resultat.set(null);
+    this.retour.signaler('orange');
   }
 
   rouvrirCarton(k: CartonReception): void {
@@ -1295,7 +1770,7 @@ export class ReceptionPage implements ViewWillEnter {
     const i = this.choisi();
     if (!i) return;
     void this.agir(async () => {
-      const r = await this.controles.ouvrirPaletteCosses(i.id);
+      const r = await this.controles.ouvrirPaletteCosses(i.id, 'cosse');
       this.resultat.set({ ...erreurLocale(new HttpErrorResponse({ status: 200 })), resultat: 'conforme', couleur: 'vert', titre: 'Palette ouverte', message: r.message });
       this.retour.signaler('vert');
     }, 'Palette non ouverte');
@@ -1307,7 +1782,7 @@ export class ReceptionPage implements ViewWillEnter {
     const p = i?.palette_ouverte;
     if (!i || !p) return;
     void this.agir(async () => {
-      const r = await this.controles.actionReception('/mobile/palettes-cosses/terminer-ouverte', i.id, 'Terminer la palette ouverte');
+      const r = await this.controles.actionReception('/mobile/palettes-cosses/terminer-ouverte', i.id, 'Terminer la palette ouverte', { famille: (this.parFamille() && this.famille()) || undefined });
       this.resultatAction(r, `Palette ${p.numero} terminée`, 'Fin de palette gardée sur le téléphone',
         'Pas de réseau : la palette sera terminée au retour du Wi-Fi ; le prochain carton ouvrira la palette suivante.');
     }, 'Palette non terminée');
@@ -1337,6 +1812,15 @@ export class ReceptionPage implements ViewWillEnter {
     }, 'Pas sa place');
   }
 
+  // Bobine scannée par erreur : retirée de la palette ouverte, elle n'est plus reçue (à rescanner sur sa vraie palette)
+  retirerBobinePalette(paletteId: number, controleId: number): void {
+    void this.agir(async () => {
+      const r = await this.controles.retirerBobinePalette(paletteId, controleId);
+      this.resultat.set({ ...erreurLocale(new HttpErrorResponse({ status: 200 })), resultat: 'conforme', couleur: 'orange', titre: 'Bobine retirée', message: r.message });
+      this.retour.signaler('orange');
+    }, 'Bobine non retirée');
+  }
+
   rouvrirPaletteCosses(p: PaletteCossesReception): void {
     void this.agir(async () => {
       const r = await this.controles.rouvrirPaletteCosses(p.id);
@@ -1347,6 +1831,7 @@ export class ReceptionPage implements ViewWillEnter {
   etatPaletteCosses(p: PaletteCossesReception): string {
     if (p.statut === 'ouverte') return p.ouverte_par_moi ? 'en cours' : 'en cours (autre magasinier)';
     if (p.statut === 'rangee') return `rangée en ${nomEmplacement(p.emplacement)}`;
+    if (p.famille === 'bobine') return 'à ranger (ticket d’une de ses bobines, puis emplacement)';
     return p.etiquettes_a_imprimer ? `${p.etiquettes_a_imprimer} étiquette(s) de carton à imprimer (web), puis à ranger` : 'à ranger (étiquette d’un carton, puis emplacement)';
   }
 

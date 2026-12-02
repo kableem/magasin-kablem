@@ -69,7 +69,7 @@ export interface ResultatControle {
   // cosse entrée dans un carton ; scan = uuid du scan (pour la sortir du carton si c'était une cosse séparée)
   carton?: { id: number; numero: number; reference: string; lot: string; cosses: number; scan?: string };
   // palette de cosses : après un scan de réception (cosses, cartons), ou la palette à ranger (rangement)
-  palette_cosses?: { id: number; numero: number; cosses: number; cartons?: number; contenu?: string; nb_cartons?: number; nb_separees?: number; references?: string[] };
+  palette_cosses?: { id: number; numero: number; cosses: number; famille?: string; taille?: string | null; capacite?: number; pleine?: boolean; cartons?: number; contenu?: string; nb_cartons?: number; nb_separees?: number; references?: string[] };
   // réception par palette : état de la palette après ce scan
   palette?: { id: number; numero: number; type?: TypePalette; taille?: string | null; n?: number; capacite?: number; pleine?: boolean; reste?: number; bobines?: number };
   // rangement, 1re étape : emplacement où aller (POST /mobile/rangement/suggestion)
@@ -186,6 +186,12 @@ const REFERENCE = /^(?=.*\d)[A-Z][A-Z0-9]{2,39}$/i;
 export const estQrArticle = (texte: string) => REFERENCE.test(texte.trim());
 // Ticket ou emplacement ? Un ticket contient des « ; » (F0391;13000;10;202613167;1)
 export const ressembleTicket = (texte: string) => /[;|]/.test(texte) || texte.trim().startsWith('{');
+// Ticket blanc du fournisseur (bobines) : code-barres « Quantity (Q) », « Q1782 » ou « 1782 » → 1782
+export function lireQuantiteBlanche(texte: string): number | null {
+  const m = /^Q?\s*0*(\d{1,6})$/i.exec(texte.trim());
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? n : null;
+}
 
 // Référence et lot d'un ticket (formulaire d'export, consultation)
 export function referenceEtLot(texte: string): { reference: string; lot: string } {
@@ -286,6 +292,8 @@ export interface CartonReception {
   palette_id: number | null;
   palette_numero: number | null;
   numero: number;
+  contenu?: 'cosse' | 'sachet'; // carton de cosses, ou de sachets de connecteurs (migration 046)
+  ouvert_par_moi?: boolean; // carton ouvert par ce magasinier
   reference: string | null;
   lot: string | null;
   statut: 'ouvert' | 'termine' | 'range';
@@ -313,7 +321,12 @@ export interface PaletteCossesReception {
   etiquettes_a_imprimer: number;
   contenu: string; // « 3 cartons + 2 cosses séparées · 26 cosses » ; connecteurs : « 4 cartons de connecteurs »
   ouverte_par_moi?: boolean;
-  famille?: 'cosse' | 'connecteur' | null;
+  famille?: 'cosse' | 'connecteur' | 'bobine' | null;
+  // palette de bobines : une seule taille, capacité (6 petites, 2 moyennes, 1 grande), ses bobines
+  taille?: 'petite' | 'moyenne' | 'grande' | null;
+  capacite?: number;
+  pleine?: boolean;
+  liste?: { controle_id: number; colis: number | null; reference: string; lot: string; pieces?: number | null }[];
   descendue?: boolean; // palette de connecteurs du magasin descendue pour être complétée
   a_ajouter?: number; // cartons de l'import ajoutés pendant qu'elle est descendue
   en_stock?: number;

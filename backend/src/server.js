@@ -103,7 +103,7 @@ if (fs.existsSync(path.join(WEB, 'index.html'))) {
 // Gestion des erreurs
 app.use((err, req, res, next) => {
   // refus normal (codeMetier : refus que le téléphone traite à part)
-  if (err.status && err.status < 500) return res.status(err.status).json({ message: err.message, ...(err.codeMetier ? { code: err.codeMetier } : {}) });
+  if (err.status && err.status < 500) return res.status(err.status).json({ message: err.message, ...(err.codeMetier ? { code: err.codeMetier } : {}), ...(err.donnees ?? {}) });
   console.error(err);
   if (err.status) return res.status(err.status).json({ message: err.message });
   res.status(500).json({ message: 'Erreur serveur', detail: err.message });

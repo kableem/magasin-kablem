@@ -19,8 +19,10 @@ const { enregistrerMouvements } = require('./historique');
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 const { lireTicket } = require('./ticket');
 
-// « Le carton n° 3 » (cosses) ; « Le carton F0740 colis n° 3 » (connecteurs)
-const nomCarton = (k) => (k.connecteur ? `Le carton ${k.reference} (colis n° ${k.numero})` : `Le carton n° ${k.numero}`);
+// « Le carton n° 3 » (cosses) ; « Le carton F0740 colis n° 3 » (connecteurs) ; « Le carton de sachets n° 2 »
+const nomCarton = (k) => (k.connecteur ? `Le carton ${k.reference} (colis n° ${k.numero})` : k.sachets ? `Le carton de sachets n° ${k.numero}` : `Le carton n° ${k.numero}`);
+// Famille du carton : un carton de sachets (migration 046) va avec les connecteurs, jamais sur une palette de cosses
+const familleCarton = (k) => (k.connecteur || k.sachets ? 'connecteur' : 'cosse');
 
 // Carton d'une étiquette scannée ; null si ce n'est pas une étiquette de carton, { inconnu: true } si on ne la connaît pas
 async function cartonDuQr(connexion, qr, verrou = false) {
@@ -28,7 +30,7 @@ async function cartonDuQr(connexion, qr, verrou = false) {
   if (!e) return connecteurDuTicket(connexion, qr, verrou);
   const [[k]] = await connexion.query(`${C.SELECT_CARTON} WHERE c.date_etiquette = ? ${verrou ? 'FOR UPDATE' : ''}`, [e.date]);
   if (!k || String(k.reference).toUpperCase() !== e.reference) return { inconnu: true };
-  return k;
+  return k.contenu === 'sachet' ? { ...k, sachets: true } : k;
 }
 
 // Carton de connecteurs d'un ticket vert, sur une palette de connecteurs ; null sinon
@@ -36,7 +38,7 @@ async function connecteurDuTicket(connexion, qr, verrou = false) {
   const t = lireTicket(qr);
   if (!t?.cle) return null;
   const [[x]] = await connexion.query(
-    `SELECT c.ticket, c.reception_id, r.reference, r.lot, r.import_id, pc.id AS palette_id, pc.numero AS palette_numero, pc.statut AS statut_palette,
+    `SELECT c.ticket, c.carton_id, c.reception_id, r.reference, r.lot, r.import_id, pc.id AS palette_id, pc.numero AS palette_numero, pc.statut AS statut_palette,
             pc.emplacement, pc.descendue_par
      FROM controles_mobile c JOIN receptions r ON r.id = c.reception_id JOIN palettes_cosses pc ON pc.id = c.palette_cosses_id
      WHERE c.ticket = ? AND c.controle = 'reception' AND c.resultat IN ('conforme', 'ecart_quantite') AND pc.famille = 'connecteur'
@@ -44,6 +46,11 @@ async function connecteurDuTicket(connexion, qr, verrou = false) {
     [t.cle]
   );
   if (!x) return null;
+  if (x.carton_id) {
+    // sachet d'un carton de sachets : tout le carton se déplace
+    const [[k]] = await connexion.query(`${C.SELECT_CARTON} WHERE c.id = ? ${verrou ? 'FOR UPDATE' : ''}`, [x.carton_id]);
+    return k ? { ...k, sachets: true } : null;
+  }
   return {
     connecteur: true, famille: 'connecteur', id: null, cle: x.ticket, numero: t.colis, reference: x.reference, lot: x.lot, import_id: x.import_id,
     palette_id: x.palette_id, palette_numero: x.palette_numero, emplacement: x.statut_palette === 'rangee' ? x.emplacement : null,
@@ -64,6 +71,7 @@ async function sortieSurLeParcours(connexion, emplacement, receptionIds) {
 
 // Un carton peut-il se déplacer ? { refus } (message clair) ou { restantes } (ses cosses en stock, à déplacer)
 async function etatCarton(connexion, k) {
+  if (k.sachets) return etatSachets(connexion, k);
   if (k.connecteur) return etatConnecteur(connexion, k);
   if (k.statut !== 'range' || !k.emplacement) {
     return { refus: `Le carton n° ${k.numero} n'est pas encore rangé : rangez d'abord sa palette (Import → Rangement).` };
@@ -87,6 +95,18 @@ async function etatCarton(connexion, k) {
   if (sortie) {
     return { refus: `Le carton n° ${k.numero} est sur le parcours d'une sortie en cours (${sortie.quantite} × ${sortie.reference}) : attendez la fin ou l'annulation de cette sortie.` };
   }
+  return { restantes };
+}
+
+// Carton de sachets : il se déplace seul, avec ses sachets encore au stock (ceux déjà sortis ne bougent plus)
+async function etatSachets(connexion, k) {
+  if (k.statut !== 'range' || !k.emplacement) return { refus: `${nomCarton(k)} n'est pas encore rangé : rangez d'abord sa palette (Import → Rangement).` };
+  const [[p]] = await connexion.query('SELECT descendue_par FROM palettes_cosses WHERE id = ?', [k.palette_id]);
+  if (p?.descendue_par) return { refus: `La palette de ${k.emplacement} est descendue pour être complétée : attendez qu'elle soit remise à sa place.` };
+  const restantes = await D.cossesRestantes(connexion, k.id);
+  if (!restantes.length) return { refus: `${nomCarton(k)} est vide : tous ses sachets sont sortis.` };
+  const sortie = await sortieSurLeParcours(connexion, k.emplacement, [...new Set(restantes.map((x) => x.reception_id))]);
+  if (sortie) return { refus: `${nomCarton(k)} est sur le parcours d'une sortie en cours (${sortie.quantite} × ${sortie.reference}) : attendez la fin ou l'annulation de cette sortie.` };
   return { restantes };
 }
 
@@ -132,7 +152,11 @@ async function arriveePourCartons(connexion, vers, famille = 'cosse') {
 
 // Nouvelle palette (déjà rangée) dans l'import du carton : n° suivant
 async function nouvellePalette(connexion, importId, vers, utilisateurId, famille = 'cosse') {
-  const [[{ suivant }]] = await connexion.query('SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM palettes_cosses WHERE import_id = ? FOR UPDATE', [importId]);
+  // numérotation par famille (migration 047)
+  const [[{ suivant }]] = await connexion.query(
+    "SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM palettes_cosses WHERE import_id = ? AND COALESCE(famille, 'cosse') = ? FOR UPDATE",
+    [importId, famille]
+  );
   const [r] = await connexion.query(
     "INSERT INTO palettes_cosses (import_id, numero, famille, statut, emplacement, ouverte_par, date_terminee, date_rangee) VALUES (?, ?, ?, 'rangee', ?, ?, NOW(), NOW())",
     [importId, suivant, famille, vers, utilisateurId]
@@ -142,7 +166,7 @@ async function nouvellePalette(connexion, importId, vers, utilisateurId, famille
 
 // Déplace les cartons (déjà contrôlés par etatCarton) vers l'arrivée. Renvoie le résumé du déplacement.
 async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId) {
-  const famille = cartons[0].k.connecteur ? 'connecteur' : 'cosse';
+  const famille = familleCarton(cartons[0].k);
   const palette = arrivee.palette ?? (await nouvellePalette(connexion, cartons[0].k.import_id, vers, utilisateurId, famille));
   const quittees = new Map(); // palette de départ → emplacement
   const mouvements = [];
@@ -164,7 +188,7 @@ async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId)
       mouvements.push({
         origine: 'regroupement', ligne: { reception_id: receptionId, reference: x.reference, lot: x.lot, type: famille, taille_bobine: null },
         quantite: n, depuis, vers, motif: 'regroupement', utilisateurId, colis: k.connecteur ? k.numero : null,
-        commentaire: k.connecteur ? `Carton de connecteurs → palette n° ${palette.numero}` : `Carton n° ${k.numero} → palette n° ${palette.numero}`,
+        commentaire: k.connecteur ? `Carton de connecteurs → palette n° ${palette.numero}` : `${k.sachets ? 'Carton de sachets' : 'Carton'} n° ${k.numero} → palette n° ${palette.numero}`,
       });
     }
     if (k.connecteur) {
@@ -201,4 +225,4 @@ async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId)
   return { palette, liberes, nbCosses, texte };
 }
 
-module.exports = { nomCarton, cartonDuQr, etatCarton, arriveePourCartons, deplacerCartons, sortieSurLeParcours };
+module.exports = { familleCarton, nomCarton, cartonDuQr, etatCarton, arriveePourCartons, deplacerCartons, sortieSurLeParcours };

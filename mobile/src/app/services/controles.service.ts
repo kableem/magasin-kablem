@@ -8,7 +8,7 @@ import { CartonConsulte, ContenuEmplacement, ControleResume, FinReception, Impor
 export interface OperationEnAttente {
   uuid: string;
   controle: TypeControle;
-  corps: { uuid: string; qr: string; emplacement?: string; import_id?: number; palette_id?: number; emballage?: 'carton' | 'separe'; saisie_manuelle: boolean };
+  corps: { uuid: string; qr: string; emplacement?: string; import_id?: number; palette_id?: number; emballage?: 'carton' | 'separe'; quantite_reelle?: number; sachet?: boolean; famille?: string; contenu?: string; saisie_manuelle: boolean };
   date: string;
   derniereErreur?: string;
   // action de la réception gardée pendant une coupure (terminer le carton ou la palette ouverts) : son adresse et son nom
@@ -69,19 +69,22 @@ export class ControlesService {
   // Contrôle 1 : ticket scanné à la réception
   // importId : import en cours de réception (les colis sont rapprochés de cet import)
   // emballage : mode des cosses plates choisi sur le téléphone (Cartons / Séparées)
-  reception(qr: string, saisieManuelle: boolean, importId?: number, emballage?: 'carton' | 'separe'): Promise<Envoi> {
+  // quantiteReelle : bobine, quantité lue sur le ticket blanc du fournisseur (code-barres « Quantity (Q) »)
+  // sachet : mode « Sachets » (connecteurs en sachets : le sachet entre dans le carton de sachets ouvert)
+  // famille : réception par famille (cosse, connecteur, bobine) : un produit d'une autre famille est refusé
+  reception(qr: string, saisieManuelle: boolean, importId?: number, emballage?: 'carton' | 'separe', quantiteReelle?: number, sachet?: boolean, famille?: string): Promise<Envoi> {
     const uuid = nouvelUuid();
     return this.envoyer({
-      uuid, controle: 'reception', corps: { uuid, qr, import_id: importId, emballage, saisie_manuelle: saisieManuelle }, date: new Date().toISOString(),
+      uuid, controle: 'reception', corps: { uuid, qr, import_id: importId, emballage, quantite_reelle: quantiteReelle, sachet: sachet || undefined, famille, saisie_manuelle: saisieManuelle }, date: new Date().toISOString(),
     });
   }
 
   // ---------- Réception des bobines palette par palette (toujours en ligne) ----------
   // Bobine scannée sur la palette ouverte : contrôlée tout de suite (taille, palette pleine…)
-  async receptionPalette(qr: string, saisieManuelle: boolean, importId: number, paletteId: number): Promise<ResultatControle> {
+  async receptionPalette(qr: string, saisieManuelle: boolean, importId: number, paletteId: number, quantiteReelle?: number): Promise<ResultatControle> {
     const uuid = nouvelUuid();
     const r = await this.poster({
-      uuid, controle: 'reception', corps: { uuid, qr, import_id: importId, palette_id: paletteId, saisie_manuelle: saisieManuelle }, date: new Date().toISOString(),
+      uuid, controle: 'reception', corps: { uuid, qr, import_id: importId, palette_id: paletteId, quantite_reelle: quantiteReelle, saisie_manuelle: saisieManuelle }, date: new Date().toISOString(),
     });
     this.memoriser(r);
     return r;
@@ -149,8 +152,9 @@ export class ControlesService {
     return firstValueFrom(this.http.get<ImportReception[]>(api('/mobile/receptions')));
   }
 
-  receptionImport(id: number): Promise<ImportReception> {
-    return firstValueFrom(this.http.get<ImportReception>(api(`/mobile/receptions/${id}`)));
+  // famille : la palette et le carton ouverts de cette famille (réception par famille)
+  receptionImport(id: number, famille?: string): Promise<ImportReception> {
+    return firstValueFrom(this.http.get<ImportReception>(api(`/mobile/receptions/${id}`), famille ? { params: { famille } } : {}));
   }
 
   terminerReception(id: number): Promise<FinReception> {
@@ -193,8 +197,8 @@ export class ControlesService {
 
   // Envoie les opérations en attente, dans l'ordre (même uuid : jamais comptées deux fois)
   // ---------- Palettes de cosses (cartons et cosses séparées) ----------
-  ouvrirPaletteCosses(importId: number): Promise<{ message: string }> {
-    return firstValueFrom(this.http.post<{ message: string }>(api('/mobile/palettes-cosses'), { import_id: importId }));
+  ouvrirPaletteCosses(importId: number, famille?: string): Promise<{ message: string }> {
+    return firstValueFrom(this.http.post<{ message: string }>(api('/mobile/palettes-cosses'), { import_id: importId, famille }));
   }
 
   terminerPaletteCosses(id: number): Promise<{ message: string; supprimee?: boolean }> {
@@ -208,6 +212,11 @@ export class ControlesService {
 
   remettrePalette(id: number, emplacement: string): Promise<{ message: string }> {
     return firstValueFrom(this.http.post<{ message: string }>(api(`/mobile/palettes-cosses/${id}/remettre`), { emplacement }));
+  }
+
+  // Bobine scannée par erreur : retirée de la palette de bobines ouverte (elle n'est plus reçue)
+  retirerBobinePalette(paletteId: number, controleId: number): Promise<{ message: string }> {
+    return firstValueFrom(this.http.delete<{ message: string }>(api(`/mobile/palettes-cosses/${paletteId}/bobines/${controleId}`)));
   }
 
   rouvrirPaletteCosses(id: number): Promise<{ message: string }> {
@@ -302,10 +311,11 @@ export class ControlesService {
 
   // Action de la réception (terminer le carton ouvert, terminer la palette ouverte) : envoyée tout de suite si le
   // réseau marche et qu'aucun scan n'attend ; sinon gardée dans la file, après les scans gardés (même ordre).
-  async actionReception(chemin: string, importId: number, libelle: string): Promise<{ garde: boolean; message?: string }> {
+  // extra : famille de la palette, ou contenu du carton (réception par famille)
+  async actionReception(chemin: string, importId: number, libelle: string, extra: { famille?: string; contenu?: string } = {}): Promise<{ garde: boolean; message?: string }> {
     const uuid = nouvelUuid();
     const op: OperationEnAttente = {
-      uuid, controle: 'reception', chemin, libelle, corps: { uuid, qr: '', import_id: importId, saisie_manuelle: false }, date: new Date().toISOString(),
+      uuid, controle: 'reception', chemin, libelle, corps: { uuid, qr: '', import_id: importId, ...extra, saisie_manuelle: false }, date: new Date().toISOString(),
     };
     if (navigator.onLine && this.attente().length) await this.envoyerAttente(); // les scans gardés partent d'abord
     if (navigator.onLine && !this.attente().length) {

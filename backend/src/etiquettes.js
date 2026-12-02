@@ -59,14 +59,14 @@ async function pdfEtiquettesCartons(cartons, sortie, { separateurs = false } = {
   let paletteCourante;
   for (const c of cartons) {
     const m = 4 * MM;
-    if (separateurs && c.palette_numero !== paletteCourante) {
-      paletteCourante = c.palette_numero;
+    if (separateurs && (c.palette_id ?? null) !== paletteCourante) {
+      paletteCourante = c.palette_id ?? null;
       // Page de séparation : la palette et la liste de ses cartons (à poser sur la palette avec ses étiquettes)
-      const siens = cartons.filter((x) => x.palette_numero === c.palette_numero);
+      const siens = cartons.filter((x) => (x.palette_id ?? null) === (c.palette_id ?? null));
       doc.addPage({ size: [L, H], margin: 0 });
       doc.lineWidth(2.5 * MM).strokeColor('#111111').rect(2.5 * MM, 2.5 * MM, L - 5 * MM, H - 5 * MM).stroke(); // cadre épais (peu d'encre)
       doc.fillColor('#111111').font('Helvetica-Bold').fontSize(13)
-        .text(c.palette_numero ? 'PALETTE' : 'CARTONS SANS PALETTE', m, 7 * MM, { width: L - 2 * m, align: 'center' });
+        .text(c.palette_numero ? (c.contenu === 'sachet' ? 'PALETTE DE CONNECTEURS' : 'PALETTE DE COSSES') : 'CARTONS SANS PALETTE', m, 7 * MM, { width: L - 2 * m, align: 'center' });
       if (c.palette_numero) doc.fontSize(78).text(`N° ${c.palette_numero}`, m, 13 * MM, { width: L - 2 * m, align: 'center' });
       doc.font('Helvetica-Bold').fontSize(11).text(`${siens.length} étiquette${siens.length > 1 ? 's' : ''} de carton${siens.length > 1 ? 's' : ''} : n° ${siens.map((x) => x.numero).join(', ')}`, m, 49 * MM, { width: L - 2 * m, align: 'center' });
       doc.font('Helvetica').fontSize(8).text(`Import ${c.numero_livraison ?? 'n° ' + c.import_id} · collez chaque étiquette sur son carton`, m, H - m - 4 * MM, { width: L - 2 * m, align: 'center' });
@@ -80,26 +80,56 @@ async function pdfEtiquettesCartons(cartons, sortie, { separateurs = false } = {
     const x = m + cote + 4 * MM;
     const l = L - x - m;
     let y = m;
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#111111').text(`CARTON N° ${c.numero}`, x, y, { width: l });
-    // Numéro de la palette, en noir en haut à droite : on voit tout de suite sur quelle palette va le carton
+    // Numéro de la palette : petit pavé noir en haut à droite (« P 1 »), le titre s'arrête avant lui
+    const bl = c.palette_numero ? 13 * MM : 0;
     if (c.palette_numero) {
-      const bl = 21 * MM;
-      doc.rect(L - m - bl, m, bl, 9.5 * MM).fill('#111111');
-      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(6.5).text('PALETTE', L - m - bl, m + 1.2 * MM, { width: bl, align: 'center' });
-      doc.fontSize(14).text(String(c.palette_numero), L - m - bl, m + 3.6 * MM, { width: bl, align: 'center' });
+      const bh = 8 * MM;
+      doc.rect(L - m - bl, m, bl, bh).fill('#111111');
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(5.5).text('PALETTE', L - m - bl, m + 1 * MM, { width: bl, align: 'center' });
+      doc.fontSize(12).text(String(c.palette_numero), L - m - bl, m + 3.2 * MM, { width: bl, align: 'center' });
       doc.fillColor('#111111');
     }
+    // Titre : réduit si besoin pour ne jamais passer sous le pavé de la palette
+    const titre = c.contenu === 'sachet' ? `CARTON N° ${c.numero} · SACHETS` : `CARTON N° ${c.numero}`;
+    const largeurTitre = l - bl - (bl ? 2 * MM : 0);
+    doc.font('Helvetica-Bold').fontSize(12);
+    let tailleTitre = 12;
+    while (tailleTitre > 7 && doc.fontSize(tailleTitre).widthOfString(titre) > largeurTitre) tailleTitre -= 0.5;
+    doc.fontSize(tailleTitre).fillColor('#111111').text(titre, x, y, { width: largeurTitre, lineBreak: false });
     y += 6.5 * MM;
     const ligne = (titre, valeur, taille = 13) => {
       doc.font('Helvetica').fontSize(7).fillColor('#444444').text(titre, x, y, { width: l });
       y += 3 * MM;
-      doc.font('Helvetica-Bold').fontSize(taille).fillColor('#111111').text(valeur, x, y, { width: l });
+      // valeur sur une ligne : police réduite si elle est trop longue (référence longue)
+      doc.font('Helvetica-Bold');
+      while (taille > 8 && doc.fontSize(taille).widthOfString(String(valeur)) > l) taille -= 0.5;
+      doc.fontSize(taille).fillColor('#111111').text(valeur, x, y, { width: l });
       y += taille + 4; // hauteur du texte, puis un petit espace
     };
     ligne('Codice Articolo', c.reference, 16);
-    ligne('Lotto', c.lot, 11);
-    ligne('Contenu', `${c.cosses} cosse${c.cosses > 1 ? 's' : ''}`, 12);
-    ligne('Pièces', String(c.pieces).replace(/\B(?=(\d{3})+(?!\d))/g, ' '), 12); // « 15 000 »
+    const mot = c.contenu === 'sachet' ? 'sachet' : 'cosse'; // carton de sachets de connecteurs (migration 046)
+    const lots = c.lots?.length ? c.lots : [{ lot: c.lot }];
+    if (lots.length === 1) ligne('Lotto', lots[0].lot, 11);
+    else {
+      // plusieurs lots dans le carton : lot 1, lot 2… avec leurs cosses et leurs pièces
+      doc.font('Helvetica').fontSize(7).fillColor('#444444').text(`Lotto (${lots.length} lots)`, x, y, { width: l });
+      y += 3 * MM;
+      const taille = lots.length <= 3 ? 9 : lots.length <= 5 ? 7.5 : 6;
+      lots.forEach((lt, k) => {
+        const pc = lt.pieces !== null && lt.pieces !== undefined ? ` · ${String(lt.pieces).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} pc` : '';
+        const detail = lt.cosses ? ` · ${lt.cosses} ${mot}${lt.cosses > 1 ? 's' : ''}${pc}` : '';
+        doc.font('Helvetica-Bold').fontSize(taille).fillColor('#111111').text(`Lot ${k + 1} : ${lt.lot}${detail}`, x, y, { width: l });
+        y += taille + 2;
+      });
+      y += 2;
+    }
+    const totalPieces = String(c.pieces).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); // « 15 000 »
+    if (lots.length === 1) {
+      ligne('Contenu', `${c.cosses} ${mot}${c.cosses > 1 ? 's' : ''}`, 12);
+      ligne('Pièces', totalPieces, 12);
+    } else {
+      ligne('Total du carton', `${c.cosses} ${mot}${c.cosses > 1 ? 's' : ''} · ${totalPieces} pièces`, 11); // une ligne : place pour les lots
+    }
     ligne('Imprimé le', c.date_etiquette, 9);
     doc.font('Helvetica').fontSize(6.5).fillColor('#444444')
       .text(`Import ${c.numero_livraison ?? 'n° ' + c.import_id}`, x, H - m - 3 * MM, { width: l });

@@ -2,6 +2,17 @@ import { Component, OnDestroy, computed, inject, output, signal } from '@angular
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ApercuImportResume, ReceptionService, formatNombre } from '../../services/reception';
+import { ArticleService, FamilleArticle, TAILLES_PALETTE, TypeCosse } from '../../services/article';
+
+// Article ajouté au catalogue depuis l'aperçu (ligne absente du catalogue)
+interface EditionArticle {
+  ligne: number;
+  reference: string;
+  famille: FamilleArticle | null;
+  parPalette: number; // bobines : 6 petites, 2 moyennes, 1 grande
+  typeCosse: TypeCosse;
+  categorie: string; // connecteurs : famille (GCOR, NASTRO…)
+}
 
 type EtatLigne = 'ok' | 'absente' | 'illisible';
 interface LigneApercu {
@@ -12,6 +23,7 @@ interface LigneApercu {
   libelle: string;
   etat: EtatLigne;
   message: string;
+  quantiteACorriger?: boolean; // quantité manquante ou illisible : elle se tape dans la ligne
 }
 
 // Import « par référence » : le fichier de l'Italie ne donne que la référence et le total de pièces
@@ -120,11 +132,14 @@ interface LigneApercu {
                 <div class="compteur" [class.alerte]="aCorriger().length"><b>{{ aCorriger().length }}</b><small>à corriger</small></div>
               </div>
 
+              @if (messageArticle()) {
+                <div class="bandeau-pret">{{ messageArticle() }}</div>
+              }
               @if (aCorriger().length) {
                 <div class="bandeau-corriger">
                   <span>
                     <b>{{ aCorriger().length }} ligne(s) empêchent la création.</b>
-                    Accessoires, palette, références absentes du catalogue ou lignes sans quantité : retirez-les, ou ajoutez les références au catalogue Articles.
+                    Référence absente du catalogue : « Ajouter au catalogue » sur sa ligne (sans quitter l'import). Accessoires, palette ou lignes sans quantité : retirez-les.
                   </span>
                   <button type="button" class="btn btn-secondaire" (click)="retirerLignes(aCorriger())">Retirer les {{ aCorriger().length }} ligne(s)</button>
                 </div>
@@ -154,12 +169,26 @@ interface LigneApercu {
                         <td class="n">{{ l.ligne }}</td>
                         <td class="mono ref">{{ l.reference }}</td>
                         <td><span class="type" [attr.data-famille]="l.famille">{{ l.libelle }}</span></td>
-                        <td class="droite"><b>{{ l.pieces === null ? '—' : nombre(l.pieces) }}</b></td>
+                        <td class="droite">
+                          @if (l.quantiteACorriger) {
+                            <!-- Quantité manquante ou illisible : on la tape ici, la ligne est relue -->
+                            <span class="saisie-qte">
+                              <input #qte class="mono" inputmode="numeric" placeholder="pièces" [attr.aria-label]="'Quantité de ' + l.reference"
+                                (keydown.enter)="$event.preventDefault(); corrigerQuantite(l, qte.value)" />
+                              <button type="button" (click)="corrigerQuantite(l, qte.value)">OK</button>
+                            </span>
+                          } @else {
+                            <b>{{ l.pieces === null ? '—' : nombre(l.pieces) }}</b>
+                          }
+                        </td>
                         <td class="etat">
                           @if (l.etat === 'ok') {
                             <span class="ok">✓ Prête</span>
                           } @else {
                             <span class="ko">{{ l.message }}</span>
+                            @if (l.reference && edition()?.ligne !== l.ligne) {
+                              <button type="button" class="ajouter-article" (click)="ouvrirEdition(l)">+ Ajouter au catalogue</button>
+                            }
                           }
                         </td>
                         <td class="droite">
@@ -168,6 +197,66 @@ interface LigneApercu {
                           </button>
                         </td>
                       </tr>
+                      @if (edition()?.ligne === l.ligne) {
+                        @if (edition(); as e) {
+                          <!-- Ajout de la référence au catalogue Articles, sans quitter l'import -->
+                          <tr class="ligne-edition">
+                            <td colspan="6">
+                              <div class="edition">
+                                <label class="champ-ed">
+                                  Référence
+                                  <input class="mono" name="ed-reference" maxlength="50" [ngModel]="e.reference" (ngModelChange)="majEdition({ reference: $event })" (keydown.enter)="$event.preventDefault(); enregistrerArticle()" autocomplete="off" />
+                                </label>
+                                <div class="champ-ed">
+                                  Famille
+                                  <div class="choix">
+                                    @for (fa of familles; track fa.valeur) {
+                                      <button type="button" [class.actif]="e.famille === fa.valeur" [attr.data-famille]="fa.valeur" (click)="majEdition({ famille: fa.valeur })">{{ fa.libelle }}</button>
+                                    }
+                                  </div>
+                                </div>
+                                @if (e.famille === 'bobine') {
+                                  <div class="champ-ed">
+                                    Taille
+                                    <div class="choix">
+                                      @for (t of tailles; track t.par) {
+                                        <button type="button" [class.actif]="e.parPalette === t.par" (click)="majEdition({ parPalette: t.par })">{{ t.libelle }} <small>{{ t.par }}/palette</small></button>
+                                      }
+                                    </div>
+                                  </div>
+                                } @else if (e.famille === 'cosse') {
+                                  <div class="champ-ed">
+                                    Type
+                                    <div class="choix">
+                                      <button type="button" [class.actif]="e.typeCosse === 'plat'" (click)="majEdition({ typeCosse: 'plat' })">Plate</button>
+                                      <button type="button" [class.actif]="e.typeCosse === 'axiale'" (click)="majEdition({ typeCosse: 'axiale' })">Axiale</button>
+                                    </div>
+                                  </div>
+                                } @else if (e.famille === 'connecteur') {
+                                  <label class="champ-ed large">
+                                    Famille de connecteur
+                                    <input name="ed-categorie" maxlength="50" placeholder="ex. GCOR, NASTRO, COMPOSANT PLASTIQUE" [ngModel]="e.categorie" (ngModelChange)="majEdition({ categorie: $event })" (keydown.enter)="$event.preventDefault(); enregistrerArticle()" autocomplete="off" />
+                                    <span class="puces">
+                                      @for (c of famillesProposees(); track c) {
+                                        <button type="button" [class.actif]="e.categorie.trim().toUpperCase() === c" (click)="majEdition({ categorie: c })">{{ c }}</button>
+                                      }
+                                    </span>
+                                  </label>
+                                }
+                                <span class="actions-ed">
+                                  <button type="button" class="btn btn-secondaire" (click)="edition.set(null)">Annuler</button>
+                                  <button type="button" class="btn btn-principal" [disabled]="enregistrementArticle() || !editionValide()" (click)="enregistrerArticle()">
+                                    {{ enregistrementArticle() ? 'Enregistrement…' : 'Enregistrer' }}
+                                  </button>
+                                </span>
+                                @if (erreurArticle()) {
+                                  <p class="erreur ed">{{ erreurArticle() }}</p>
+                                }
+                              </div>
+                            </td>
+                          </tr>
+                        }
+                      }
                     } @empty {
                       <tr><td colspan="6" class="vide">Aucune ligne ne correspond.</td></tr>
                     }
@@ -261,6 +350,28 @@ interface LigneApercu {
     .retirer:hover { background: #fde8e8; }
     .retirer:hover svg { fill: #b81818; }
     .droite { text-align: right; }
+    .saisie-qte { display: inline-flex; gap: 4px; }
+    .saisie-qte input { width: 92px; height: 30px; padding: 0 8px; text-align: right; border: 1px solid #e3a3a3; border-radius: 8px; }
+    .saisie-qte button { padding: 0 10px; font: inherit; font-size: 12px; font-weight: 800; color: #fff; background: var(--nuit); border: 0; border-radius: 8px; cursor: pointer; }
+    .ajouter-article { display: inline-block; margin-left: 8px; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 700; color: #fff; background: var(--nuit); border: 0; border-radius: 999px; cursor: pointer; }
+    .ajouter-article:hover { background: #1d3a8a; }
+    .table-apercu tr.ligne-edition td { padding: 0 12px 12px; background: #fff6f6; }
+    .edition { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 18px; padding: 14px; background: #fff; border: 1px solid #f0c4c4; border-radius: 12px; box-shadow: 0 6px 16px -10px rgba(10, 20, 60, 0.35); }
+    .champ-ed { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 700; color: var(--gris); }
+    .champ-ed input { height: 36px; min-width: 210px; }
+    .champ-ed.large { flex: 1 1 320px; }
+    .choix { display: inline-flex; padding: 3px; background: #eef1f6; border-radius: 10px; }
+    .choix button { padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; color: var(--gris); background: none; border: 0; border-radius: 8px; cursor: pointer; }
+    .choix button small { font-weight: 500; opacity: 0.8; }
+    .choix button.actif { color: #fff; background: var(--nuit); }
+    .choix button.actif[data-famille='bobine'] { background: #164f96; }
+    .choix button.actif[data-famille='cosse'] { background: #9a5205; }
+    .choix button.actif[data-famille='connecteur'] { background: #1d6b4f; }
+    .puces { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .puces button { padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 600; color: #1d6b4f; background: #e3f5ec; border: 1px solid transparent; border-radius: 999px; cursor: pointer; }
+    .puces button.actif { color: #fff; background: #1d6b4f; }
+    .actions-ed { display: flex; gap: 8px; margin-left: auto; }
+    .erreur.ed { flex-basis: 100%; }
     .type { padding: 3px 10px; font-size: 12px; font-weight: 700; color: var(--gris); background: #eef1f6; border-radius: 999px; white-space: nowrap; }
     .type[data-famille='bobine'] { color: #164f96; background: #e8f1fc; }
     .type[data-famille='cosse'] { color: #9a5205; background: #fff2e0; }
@@ -281,6 +392,7 @@ interface LigneApercu {
 })
 export class ImportResume implements OnDestroy {
   private service = inject(ReceptionService);
+  private articles = inject(ArticleService);
   readonly fermer = output<void>();
   readonly cree = output<{ id: number; numero: string; references: number; pieces: number }>();
   readonly nombre = formatNombre;
@@ -307,6 +419,75 @@ export class ImportResume implements OnDestroy {
   private attente: ReturnType<typeof setTimeout> | undefined;
   private demande = 0;
 
+  // ---------- Ajouter au catalogue une référence absente, sans quitter l'import ----------
+  readonly familles: { valeur: FamilleArticle; libelle: string }[] = [
+    { valeur: 'bobine', libelle: 'Bobine' }, { valeur: 'cosse', libelle: 'Cosse' }, { valeur: 'connecteur', libelle: 'Connecteur' },
+  ];
+  readonly tailles = TAILLES_PALETTE;
+  readonly edition = signal<EditionArticle | null>(null);
+  readonly enregistrementArticle = signal(false);
+  readonly erreurArticle = signal('');
+  readonly messageArticle = signal('');
+  private readonly famillesConnecteur = signal<string[]>([]); // du catalogue, les plus nombreuses d'abord
+  // dernier choix gardé : la ligne suivante s'ouvre avec la même famille (plusieurs références du même genre)
+  private dernierChoix: Omit<EditionArticle, 'ligne' | 'reference'> = { famille: null, parPalette: 6, typeCosse: 'plat', categorie: '' };
+  readonly famillesProposees = computed(() => {
+    const q = (this.edition()?.categorie ?? '').trim().toUpperCase();
+    const liste = this.famillesConnecteur();
+    return (q ? liste.filter((c) => c.includes(q)) : liste).slice(0, 10);
+  });
+  readonly editionValide = computed(() => {
+    const e = this.edition();
+    return !!e && e.reference.trim().length >= 2 && !!e.famille && (e.famille !== 'connecteur' || !!e.categorie.trim());
+  });
+
+  constructor() {
+    this.articles.getResume().subscribe({
+      next: (r) => this.famillesConnecteur.set(r.filter((x) => x.famille === 'connecteur').map((x) => x.categorie)),
+      error: () => {},
+    });
+  }
+
+  ouvrirEdition(l: LigneApercu): void {
+    this.erreurArticle.set('');
+    this.messageArticle.set('');
+    this.edition.set({ ligne: l.ligne, reference: l.reference, ...this.dernierChoix });
+  }
+
+  majEdition(champs: Partial<EditionArticle>): void {
+    const e = this.edition();
+    if (e) this.edition.set({ ...e, ...champs });
+    this.erreurArticle.set('');
+  }
+
+  // Enregistre l'article au catalogue, puis relit les lignes : la ligne passe « Prête »
+  enregistrerArticle(): void {
+    const e = this.edition();
+    if (!e?.famille || !this.editionValide()) return;
+    this.enregistrementArticle.set(true);
+    this.erreurArticle.set('');
+    this.articles.ajouter({
+      reference: e.reference.trim(),
+      famille: e.famille,
+      categorie: e.famille === 'connecteur' ? e.categorie.trim().toUpperCase() : e.famille.toUpperCase(),
+      bobines_par_palette: e.famille === 'bobine' ? e.parPalette : null,
+      type_cosse: e.famille === 'cosse' ? e.typeCosse : null,
+    }).subscribe({
+      next: (a) => {
+        this.enregistrementArticle.set(false);
+        this.dernierChoix = { famille: e.famille, parPalette: e.parPalette, typeCosse: e.typeCosse, categorie: e.categorie };
+        if (a.famille === 'connecteur' && !this.famillesConnecteur().includes(a.categorie)) this.famillesConnecteur.update((l) => [a.categorie, ...l]);
+        this.edition.set(null);
+        this.messageArticle.set(`${a.reference} ajoutée au catalogue Articles (${a.famille === 'connecteur' ? a.categorie : a.famille}).`);
+        this.changerTexte(this.texte()); // l'aperçu se relit avec le catalogue à jour
+      },
+      error: (err: HttpErrorResponse) => {
+        this.enregistrementArticle.set(false);
+        this.erreurArticle.set(err.status === 0 ? 'Serveur injoignable' : (err.error?.message ?? 'Enregistrement impossible'));
+      },
+    });
+  }
+
   // Toutes les lignes lues, dans l'ordre du fichier, avec leur état
   readonly lignes = computed<LigneApercu[]>(() => {
     const a = this.apercu();
@@ -320,6 +501,7 @@ export class ImportResume implements OnDestroy {
     });
     const erreurs = (a.erreurs_lignes ?? []).map((e): LigneApercu => ({
       ligne: e.ligne, reference: e.reference || e.texte.split(/\t|;|\s{2,}/)[0] || e.texte, pieces: null, famille: 'inconnue', libelle: 'Illisible', etat: 'illisible', message: majuscule(e.message),
+      quantiteACorriger: /^quantité/i.test(e.message),
     }));
     return [...refs, ...erreurs].sort((x, y) => x.ligne - y.ligne);
   });
@@ -387,6 +569,20 @@ export class ImportResume implements OnDestroy {
     const restes = this.texte().split(/\r?\n/).filter((_, k) => !numeros.has(k + 1));
     if (this.filtre() === 'corriger' && liste.length === this.aCorriger().length) this.filtre.set('tout');
     this.changerTexte(restes.join('\n'));
+  }
+
+  // Quantité tapée sur une ligne sans quantité (ou illisible) : la ligne devient « référence <tab> quantité », puis relue
+  corrigerQuantite(l: LigneApercu, valeur: string): void {
+    const n = Number(String(valeur).replace(/[\s\u00a0.]/g, ''));
+    if (!Number.isInteger(n) || n <= 0) {
+      this.erreur.set(`Ligne ${l.ligne} : tapez un nombre entier de pièces (ex. 5000).`);
+      return;
+    }
+    const lignes = this.texte().split(/\r?\n/);
+    if (l.ligne < 1 || l.ligne > lignes.length) return;
+    lignes[l.ligne - 1] = `${l.reference}\t${n}`;
+    this.messageArticle.set(`Ligne ${l.ligne} : ${l.reference}, ${this.nombre(n)} pièces.`);
+    this.changerTexte(lignes.join('\n'));
   }
 
   // « PackingKLTN_291026 » : la date d'envoi est proposée d'après les 6 derniers chiffres (JJMMAA)

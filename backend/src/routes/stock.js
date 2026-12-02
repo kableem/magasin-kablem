@@ -300,7 +300,10 @@ router.get('/verification', async (req, res, next) => {
               COALESCE((SELECT SUM(rc.quantite) FROM reclamations rc WHERE rc.reception_id = r.id), 0) AS reclame,
               COALESCE((SELECT SUM(d.quantite) FROM export_details d WHERE d.reception_id = r.id), 0) AS sorti,
               COALESCE((SELECT SUM(p.quantite) FROM placements p WHERE p.reception_id = r.id), 0) AS en_stock,
-              COALESCE((SELECT SUM(pr.quantite - pr.ranges) FROM plans_rangement pr WHERE pr.reception_id = r.id), 0) AS a_ranger
+              COALESCE((SELECT SUM(pr.quantite - pr.ranges) FROM plans_rangement pr WHERE pr.reception_id = r.id), 0)
+              -- colis sur une palette (bobines, cartons de cosses) pas encore rangée : ils entrent au stock avec leur palette
+              + (SELECT COUNT(*) FROM controles_mobile c JOIN palettes_cosses pc ON pc.id = c.palette_cosses_id
+                 WHERE c.reception_id = r.id AND c.controle = 'reception' AND c.resultat IN ('conforme', 'ecart_quantite') AND pc.statut <> 'rangee') AS a_ranger
        FROM receptions r
        JOIN imports i ON i.id = r.import_id AND i.statut = 'ajoute'`
     );
@@ -326,7 +329,10 @@ router.get('/verification', async (req, res, next) => {
               AND NOT EXISTS (SELECT 1 FROM affectations_colis a WHERE a.reception_id = r.id AND a.emplacement = p.emplacement
                               AND (a.palette_id IS NOT NULL OR a.range_le IS NOT NULL)) -- colis rangé pendant la réception aussi
               -- palette de cosses (ou de connecteurs) rangée pendant la réception : normale aussi
-              AND p.palette_cosses_id IS NULL)`
+              AND p.palette_cosses_id IS NULL
+              -- palette de bobines rangée pendant la réception (stock ordinaire, sans marque de palette) : normale aussi
+              AND NOT EXISTS (SELECT 1 FROM controles_mobile x WHERE x.reception_id = r.id AND x.controle = 'rangement'
+                              AND x.resultat = 'bon_emplacement' AND x.palette_cosses_id IS NOT NULL AND x.emplacement_scanne = p.emplacement))`
     );
     ajouter(
       'imports', 'Lien avec les imports',

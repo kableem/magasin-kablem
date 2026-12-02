@@ -8,10 +8,14 @@
 // jamais mélangées avec des cosses). Pendant une réception, une palette de connecteurs du magasin peut être
 // « descendue » (descendue_par) pour être complétée avec les cartons de l'import, puis remise à sa place ; ces
 // cartons entrent au stock à sa place à la fin de la réception (entrerComplements).
+// Palettes de bobines (migration 045) : famille 'bobine', une seule taille (taille_bobine), 6 petites, 2 moyennes ou
+// 1 grande au maximum, références mélangées. Rangée entière sur un emplacement vide du niveau 0 (sinon la zone
+// tampon) ; ses bobines deviennent alors du stock ordinaire de cet emplacement (sans marque de palette).
 const C = require('./cartons');
+const R = require('./rangement');
 const { nomEmplacement } = require('./plan');
 
-const SELECT_PALETTE = 'SELECT p.id, p.import_id, p.numero, p.famille, p.statut, p.emplacement, p.ouverte_par, p.descendue_par, p.descendue_import FROM palettes_cosses p';
+const SELECT_PALETTE = 'SELECT p.id, p.import_id, p.numero, p.famille, p.taille_bobine, p.statut, p.emplacement, p.ouverte_par, p.descendue_par, p.descendue_import FROM palettes_cosses p';
 
 // Cosses reçues sur la palette (dans un carton ou séparées), dans l'ordre des scans
 async function cossesDeLaPalette(connexion, paletteId) {
@@ -46,8 +50,14 @@ async function ticketsDescendus(connexion, tickets) {
 
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 
+// « 3 petites bobines », « 1 grande bobine »
+const nomBobines = (n, taille) => `${n} ${taille ? taille + (n > 1 ? 's' : '') + ' ' : ''}bobine${n > 1 ? 's' : ''}`;
+// Bobines que porte une palette pleine de cette taille (6 petites, 2 moyennes, 1 grande)
+const capaciteBobines = (taille) => R.capacite({ type: 'bobine', taille_bobine: taille ?? 'petite' });
+
 // « 3 cartons + 2 cosses séparées · 26 cosses » ; connecteurs : « 4 cartons de connecteurs »
 function contenuPalette(v) {
+  if (v.famille === 'bobine') return v.cosses ? nomBobines(v.cosses, v.taille) : 'vide';
   if (v.famille === 'connecteur') return v.nb_cartons ? `${pluriel(v.nb_cartons, 'carton')} de connecteurs` : 'vide';
   const parts = [];
   if (v.nb_cartons) parts.push(pluriel(v.nb_cartons, 'carton'));
@@ -69,7 +79,8 @@ async function vuePalette(connexion, p) {
   const rangee = p.statut === 'rangee';
   const sortis = rangee ? await ticketsSortis(connexion, cosses.map((x) => x.ticket)) : new Set();
   const descendus = rangee ? await ticketsDescendus(connexion, cosses.map((x) => x.ticket)) : new Set();
-  if (p.famille === 'connecteur') return vueConnecteurs(connexion, p, cosses);
+  if (p.famille === 'connecteur') return vueConnecteurs(connexion, p, cosses, vuesCartons);
+  if (p.famille === 'bobine') return vueBobines(p, cosses, sortis);
   const v = {
     id: p.id,
     import_id: p.import_id,
@@ -93,7 +104,7 @@ async function vuePalette(connexion, p) {
 
 // Palette de connecteurs : rangée, son stock vient des emplacements (le stock d'avant la migration 041 n'a pas de
 // scans de réception) ; à la réception, ses cartons scannés. a_ajouter : cartons de l'import qui la complète.
-async function vueConnecteurs(connexion, p, cosses) {
+async function vueConnecteurs(connexion, p, cosses, vuesCartons = []) {
   const rangee = p.statut === 'rangee';
   const [stock] = rangee
     ? await connexion.query(
@@ -108,32 +119,84 @@ async function vueConnecteurs(connexion, p, cosses) {
         [p.id, p.descendue_import]
       )
     : [[{ a_ajouter: 0 }]];
-  const nb = rangee ? enStock : cosses.length;
+  // carton de connecteurs = un ticket ; carton de sachets = un carton (ses sachets ont chacun leur ticket)
+  const sachets = vuesCartons.filter((c) => c.cosses > 0);
+  const nb = rangee ? enStock : cosses.filter((x) => !x.carton_id).length + sachets.length;
   const v = {
     id: p.id, import_id: p.import_id, numero: p.numero, famille: 'connecteur', statut: p.statut,
     emplacement: rangee ? p.emplacement : null, numero_emplacement: rangee && p.emplacement ? nomEmplacement(p.emplacement) : null,
-    cartons: [], nb_cartons: nb, separees: [], nb_separees: 0, cosses: nb, pieces: null,
+    cartons: sachets, nb_cartons: nb, separees: [], nb_separees: 0, cosses: nb, pieces: null,
     references: rangee ? stock.map((l) => l.reference) : [...new Set(cosses.map((x) => x.reference))],
-    hors_stock: cosses.filter((x) => !x.reception_id && !rangee).length, en_stock: enStock, etiquettes_a_imprimer: 0,
+    hors_stock: cosses.filter((x) => !x.reception_id && !rangee).length, en_stock: enStock,
+    etiquettes_a_imprimer: sachets.filter((c) => c.statut !== 'ouvert' && !c.imprime).length,
     descendue: !!p.descendue_par, descendue_par: p.descendue_par ?? null, a_ajouter: Number(a_ajouter),
-    liste: rangee ? [] : cosses.map((x) => ({ controle_id: x.controle_id, colis: x.colis, reference: x.reference, lot: x.lot })),
+    liste: rangee ? [] : cosses.filter((x) => !x.carton_id).map((x) => ({ controle_id: x.controle_id, colis: x.colis, reference: x.reference, lot: x.lot })),
   };
   return { ...v, contenu: contenuPalette(v) };
 }
 
-// Ouvre la palette suivante de l'import pour ce magasinier (famille : 'cosse', 'connecteur' ou null si encore vide)
+// Palette de bobines : ses bobines (liste), sa taille et sa capacité
+function vueBobines(p, bobines, sortis) {
+  const rangee = p.statut === 'rangee';
+  const capacite = capaciteBobines(p.taille_bobine);
+  const v = {
+    id: p.id, import_id: p.import_id, numero: p.numero, famille: 'bobine', statut: p.statut,
+    emplacement: rangee ? p.emplacement : null, numero_emplacement: rangee && p.emplacement ? nomEmplacement(p.emplacement) : null,
+    taille: bobines.length ? p.taille_bobine : null, capacite, pleine: bobines.length >= capacite,
+    cartons: [], nb_cartons: 0, separees: [], nb_separees: 0, cosses: bobines.length,
+    pieces: bobines.every((x) => x.pieces !== null) ? bobines.reduce((t, x) => t + x.pieces, 0) : null,
+    references: [...new Set(bobines.map((x) => x.reference))],
+    hors_stock: bobines.filter((x) => !x.reception_id).length,
+    en_stock: rangee ? bobines.filter((x) => x.reception_id && !sortis.has(x.ticket)).length : 0, etiquettes_a_imprimer: 0,
+    liste: bobines.map((x) => ({ controle_id: x.controle_id, colis: x.colis, reference: x.reference, lot: x.lot, pieces: x.pieces })),
+  };
+  return { ...v, contenu: contenuPalette(v) };
+}
+
+// Emplacement d'une palette de bobines : un emplacement entièrement vide du niveau 0 (blocs A à D), près de la
+// référence la plus nombreuse de la palette, sinon le plus proche de la porte (règles 4 et 5 du moteur) ; sinon une
+// place tampon vide ; null s'il n'y en a aucun. occupation : stock + places réservées ; bobines : { reference, lot }.
+function emplacementPaletteBobines(occupation, capaciteTampon, bobines) {
+  const parRef = new Map();
+  for (const b of bobines) {
+    const r = parRef.get(b.reference) ?? { reference: b.reference, n: 0, lot: b.lot };
+    r.n++;
+    if (R.comparerLots(b.lot, r.lot) < 0) r.lot = b.lot;
+    parRef.set(b.reference, r);
+  }
+  const d = [...parRef.values()].sort((a, b) => b.n - a.n || R.comparerLots(a.lot, b.lot))[0];
+  if (!d) return null;
+  // la palette compte comme un seul produit qui ne va que sur un emplacement entièrement vide
+  const palette = { id: 0, type: 'bobine', taille_bobine: 'grande', type_cosse: null, palette_entiere: true, reference: d.reference, lot: d.lot, quantite: 1, date_reception: '' };
+  const enPlace = occupation.filter((l) => l.emplacement);
+  const [vide] = R.proposerPlan([palette], enPlace, { capaciteTampon: 0 });
+  if (vide?.emplacement) return { code: vide.emplacement, tampon: false };
+  const [tampon] = R.proposerPlan([palette], enPlace, { capaciteTampon });
+  return tampon?.emplacement && R.estTampon(tampon.emplacement) ? { code: tampon.emplacement, tampon: true } : null;
+}
+
+// Ouvre la palette suivante de l'import pour ce magasinier (famille : 'cosse', 'connecteur', 'bobine' ou null si encore vide)
+// Numérotation par famille (migration 047) : palettes de cosses 1, 2… ; de connecteurs 1, 2… ; de bobines 1, 2…
+// (une palette ouverte sans famille est une palette de cosses : bouton « Ouvrir une palette » des cosses)
 async function ouvrirPalette(connexion, importId, utilisateurId, famille = null) {
-  const [[{ suivant }]] = await connexion.query('SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM palettes_cosses WHERE import_id = ? FOR UPDATE', [importId]);
+  famille = famille ?? 'cosse';
+  const [[{ suivant }]] = await connexion.query(
+    "SELECT COALESCE(MAX(numero), 0) + 1 AS suivant FROM palettes_cosses WHERE import_id = ? AND COALESCE(famille, 'cosse') = ? FOR UPDATE",
+    [importId, famille]
+  );
   const [r] = await connexion.query('INSERT INTO palettes_cosses (import_id, numero, famille, ouverte_par) VALUES (?, ?, ?, ?)', [importId, suivant, famille, utilisateurId]);
   const [[p]] = await connexion.query(`${SELECT_PALETTE} WHERE p.id = ?`, [r.insertId]);
   return { ...p, nouvelle: true };
 }
 
 // Palette ouverte du magasinier dans cet import ; creer = true : ouverte si besoin. null sinon.
+// Réception par famille (2026-12-01) : avec une famille, seule la palette ouverte de cette famille (ou encore vide) compte :
+// le magasinier peut avoir une palette de cosses, une de connecteurs et une de bobines ouvertes en même temps.
 async function paletteOuverte(connexion, importId, utilisateurId, creer = false, famille = null) {
   const [[p]] = await connexion.query(
-    `${SELECT_PALETTE} WHERE p.import_id = ? AND p.statut = 'ouverte' AND p.ouverte_par = ? ORDER BY p.numero DESC LIMIT 1 FOR UPDATE`,
-    [importId, utilisateurId]
+    `${SELECT_PALETTE} WHERE p.import_id = ? AND p.statut = 'ouverte' AND p.ouverte_par = ? ${famille ? 'AND (p.famille = ? OR p.famille IS NULL)' : ''}
+     ORDER BY p.numero DESC LIMIT 1 FOR UPDATE`,
+    famille ? [importId, utilisateurId, famille] : [importId, utilisateurId]
   );
   if (p) return p;
   return creer ? ouvrirPalette(connexion, importId, utilisateurId, famille) : null;
@@ -162,6 +225,11 @@ async function terminerPalette(connexion, p) {
 
 // Palette ouverte (ou descendue) : fixe sa famille au 1er carton ; refuse le mélange cosses / connecteurs
 async function verifierFamille(connexion, p, famille) {
+  if (p.famille && p.famille !== famille && (p.famille === 'bobine' || famille === 'bobine')) {
+    const NOMS = { cosse: 'des cartons de cosses', connecteur: 'des cartons de connecteurs', bobine: 'des bobines' };
+    const ICI = { cosse: 'cette cosse', connecteur: 'ce carton de connecteurs', bobine: 'cette bobine' };
+    throw Object.assign(new Error(`La palette n° ${p.numero} porte ${NOMS[p.famille]} : une palette de bobines ne porte que des bobines. Touchez « Terminer la palette », puis scannez ${ICI[famille]}.`), { status: 409 });
+  }
   if (p.famille && p.famille !== famille) {
     const autre = p.famille === 'cosse' ? 'des cartons de cosses' : 'des cartons de connecteurs';
     const ici = famille === 'cosse' ? 'cette cosse' : 'ce carton de connecteurs';
@@ -212,4 +280,4 @@ async function entrerComplements(connexion, importId, utilisateurId) {
   return cartons.length;
 }
 
-module.exports = { verifierFamille, paletteDescendue, entrerComplements, SELECT_PALETTE, cossesDeLaPalette, ticketsSortis, ticketsDescendus, vuePalette, contenuPalette, nomPalette, ouvrirPalette, paletteOuverte, terminerPalette };
+module.exports = { nomBobines, capaciteBobines, emplacementPaletteBobines, verifierFamille, paletteDescendue, entrerComplements, SELECT_PALETTE, cossesDeLaPalette, ticketsSortis, ticketsDescendus, vuePalette, contenuPalette, nomPalette, ouvrirPalette, paletteOuverte, terminerPalette };

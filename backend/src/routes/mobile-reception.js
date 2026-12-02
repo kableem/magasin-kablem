@@ -36,16 +36,11 @@ async function importsEnAttente(connexion, id = null) {
   );
   const av = await RI.avancement(connexion, imports.map((i) => i.id));
   let rang = 0;
-  // Réception dans l'ordre d'arrivée : seule la plus ancienne réception non terminée est ouverte
-  let ouverte = null;
+  // Plusieurs imports en même temps (2026-12-01) : tous les imports en attente sont ouverts à la réception
   return imports.map((i) => {
     const a = av.get(i.id);
     const ordre = i.statut === 'en_attente' ? ++rang : null;
-    let bloquePar = null;
-    if (i.statut === 'en_attente' && i.reception !== 'terminee') {
-      if (ouverte) bloquePar = { id: ouverte.id, numero_livraison: ouverte.numero_livraison, arrivee: ouverte.arrivee };
-      else ouverte = i;
-    }
+    const bloquePar = null; // aucun import n'en bloque un autre
     return {
       ...i,
       ordre,
@@ -73,23 +68,30 @@ router.get('/', async (req, res, next) => {
 });
 
 // GET /api/mobile/receptions/:id
+// Réception par famille (2026-12-01) : ce qui est ouvert dans la famille choisie sur le téléphone (sans famille : tout)
+const FAMILLES = ['cosse', 'connecteur', 'bobine'];
+const cartonDeLaFamille = (v, famille) => !famille || (famille === 'connecteur' ? v.contenu === 'sachet' : famille === 'cosse' && v.contenu !== 'sachet');
+const paletteDeLaFamille = (v, famille) => !famille || v.famille === famille || (!v.famille && famille === 'cosse');
+
 router.get('/:id', async (req, res, next) => {
   try {
+    const famille = FAMILLES.includes(req.query.famille) ? req.query.famille : null;
     const imp = (await importsEnAttente(db, Number(req.params.id))).find((i) => i.id === Number(req.params.id));
     if (!imp) return res.status(404).json({ message: 'Import introuvable' });
     // mode de réception : 'separee' (réception puis rangement) ou 'palette'
     // cartons de l'import (cosses plates reçues en cartons) ; carton_ouvert : celui de ce magasinier
-    const [cartons] = await db.query(`${C.SELECT_CARTON} WHERE c.import_id = ? ORDER BY c.numero`, [imp.id]);
+    const [cartons] = await db.query(`${C.SELECT_CARTON} WHERE c.import_id = ? ORDER BY c.contenu, c.numero`, [imp.id]);
     const vues = [];
     for (const c of cartons) vues.push({ ...(await C.vueCarton(db, c)), ouvert_par_moi: c.statut === 'ouvert' && c.ouvert_par === req.utilisateur.id });
     // palettes de cosses (cartons et cosses séparées) ; palette_ouverte : celle de ce magasinier
-    const [palettesC] = await db.query(`${P.SELECT_PALETTE} WHERE p.import_id = ? ORDER BY p.numero`, [imp.id]);
+    const [palettesC] = await db.query(`${P.SELECT_PALETTE} WHERE p.import_id = ? ORDER BY FIELD(COALESCE(p.famille, 'cosse'), 'cosse', 'connecteur', 'bobine'), p.numero`, [imp.id]);
     const vuesP = [];
     for (const p of palettesC) vuesP.push({ ...(await P.vuePalette(db, p)), ouverte_par_moi: p.statut === 'ouverte' && p.ouverte_par === req.utilisateur.id });
     res.json({
       ...imp, mode_reception: await modeReception(db), palettes: await palettesImport(db, imp.id),
-      cartons: vues, carton_ouvert: vues.find((v) => v.ouvert_par_moi) ?? null,
-      palettes_cosses: vuesP, palette_ouverte: vuesP.find((v) => v.ouverte_par_moi) ?? null,
+      // ?famille= (réception par famille) : la palette et le carton ouverts de cette famille seulement
+      cartons: vues, carton_ouvert: vues.find((v) => v.ouvert_par_moi && cartonDeLaFamille(v, famille)) ?? null,
+      palettes_cosses: vuesP, palette_ouverte: vuesP.find((v) => v.ouverte_par_moi && paletteDeLaFamille(v, famille)) ?? null,
       // palette de connecteurs du magasin que ce magasinier a descendue pour la compléter (une seule à la fois)
       palette_descendue: await (async () => { const d = await P.paletteDescendue(db, req.utilisateur.id); return d ? P.vuePalette(db, d) : null; })(),
       // l'import a des connecteurs : leurs cartons se reçoivent sur palette

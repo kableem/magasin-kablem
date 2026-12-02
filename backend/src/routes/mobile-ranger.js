@@ -131,7 +131,7 @@ router.get('/produit', async (req, res, next) => {
       const vue = await P.vuePalette(db, p);
       return res.json({
         reference: carton.reference, lot: carton.lot, colis: carton.connecteur ? carton.numero : null,
-        type: carton.connecteur ? 'connecteur' : 'cosse', taille_bobine: null, type_cosse: carton.connecteur ? null : 'plat',
+        type: K.familleCarton(carton), taille_bobine: null, type_cosse: K.familleCarton(carton) === 'connecteur' ? null : 'plat',
         emplacements: [{ code: carton.emplacement, quantite: etat.restantes.length }], ici: carton.emplacement,
         carton: { id: carton.id, numero: carton.numero, cosses: etat.restantes.length, qr: String(req.query.qr).trim() },
         palette: { id: vue.id, numero: vue.numero, cosses: vue.en_stock, cartons: vue.cartons.filter((c) => c.en_stock > 0).length, separees: vue.nb_separees },
@@ -313,7 +313,7 @@ router.post('/cartons', operation('ranger', async (connexion, req) => {
     const k = await K.cartonDuQr(connexion, qr, true);
     if (!k || k.inconnu) return refuser(connexion, req, { emplacement_scanne: vers, message: "Étiquette de carton inconnue : rescannez l'étiquette du carton. Rien n'est enregistré." });
     if (cartons.some((c) => (k.connecteur ? c.k.cle === k.cle : c.k.id === k.id))) continue;
-    if (cartons.length && !!cartons[0].k.connecteur !== !!k.connecteur) {
+    if (cartons.length && K.familleCarton(cartons[0].k) !== K.familleCarton(k)) {
       return refuser(connexion, req, { emplacement_scanne: vers, message: 'Des cartons de cosses et des cartons de connecteurs ne se posent jamais ensemble : déplacez-les séparément. Rien n\'est enregistré.' });
     }
     const base = { reference: k.reference, lot: k.lot, carton_id: k.id, ticket: k.cle ?? null, emplacement_scanne: vers, emplacements_prevus: [{ code: k.emplacement }] };
@@ -322,7 +322,7 @@ router.post('/cartons', operation('ranger', async (connexion, req) => {
     if (k.emplacement === vers) return refuser(connexion, req, { ...base, message: `${K.nomCarton(k)} est déjà en ${vers} : scannez l'emplacement où vous posez les cartons. Rien n'est enregistré.` });
     cartons.push({ k, restantes: etat.restantes, base });
   }
-  const arrivee = await K.arriveePourCartons(connexion, vers, cartons[0].k.connecteur ? 'connecteur' : 'cosse');
+  const arrivee = await K.arriveePourCartons(connexion, vers, K.familleCarton(cartons[0].k));
   if (arrivee.refus) return refuser(connexion, req, { ...cartons[0].base, message: `${arrivee.refus.replace(/\.$/, '')}. Rien n'est enregistré.` });
   const r = await K.deplacerCartons(connexion, cartons, vers, arrivee, req.utilisateur.id);
   const departs = [...new Set(cartons.map((c) => c.k.emplacement))];

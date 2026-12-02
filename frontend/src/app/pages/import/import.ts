@@ -431,7 +431,7 @@ export class Import implements OnInit, OnDestroy {
     if (!this.texteRecherche(i)) return this.groupesCartons(i);
     return this.groupesCartons(i)
       .map((g) => ({ ...g, cartons: g.cartons.filter((c) => this.trouveDans(i, c.reference, c.lot)) }))
-      .filter((g) => g.cartons.length || this.separeesVues(i, g.palette?.separees ?? []).length);
+      .filter((g) => g.cartons.length || this.separeesVues(i, g.palette?.separees ?? []).length || this.separeesVues(i, g.palette?.liste ?? []).length);
   }
 
   separeesVues<T extends { reference: string; lot: string }>(i: ImportArrivage, liste: T[]): T[] {
@@ -464,7 +464,8 @@ export class Import implements OnInit, OnDestroy {
       palettes: [...new Set(cartons.map((c) => c.palette).filter((n): n is number => n !== null))],
       pieces: i.pieces ? { annoncees: refs.reduce((t, r) => t + r.attendues, 0), recues: refs.reduce((t, r) => t + r.recues, 0) } : null,
       ou: {
-        palettes: this.groupesVus(i).filter((g) => g.cartons.length).map((g) => {
+        // palettes où se trouve ce qui est cherché : par ses cartons, ou par ses bobines (palette de bobines)
+        palettes: this.groupesVus(i).filter((g) => g.cartons.length || this.separeesVues(i, g.palette?.liste ?? []).length).map((g) => {
           const p = g.palette;
           const rangee = p?.statut === 'rangee' && p.en_stock;
           return {
@@ -727,7 +728,7 @@ export class Import implements OnInit, OnDestroy {
     if (i.statut === 'ajoute') return i.ajout_force ? 'Validée sans contrôle mobile (secours)' : `Validée${i.reception_par ? ' · reçue par ' + i.reception_par : ''}`;
     switch (i.etape) {
       case 'a_valider': return `Terminée avec ${a?.anomalies?.length ?? i.reception_ecarts} écart(s) : réglez-les puis validez`;
-      case 'receptionne': return 'Terminée sans écart : validée à son tour (ordre d’arrivée)';
+      case 'receptionne': return 'Terminée sans écart : ajout au stock en attente';
       case 'reception_en_cours': return `En cours sur le mobile · ${recus}`;
       default: return 'Pas commencée : le magasinier scanne chaque produit sur le mobile';
     }

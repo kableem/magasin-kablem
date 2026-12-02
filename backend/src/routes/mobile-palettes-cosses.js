@@ -59,9 +59,10 @@ async function paletteEnReception(connexion, id) {
 // POST / { import_id } : nouvelle palette ; celle déjà ouverte par ce magasinier est renvoyée
 router.post('/', transaction(async (connexion, req) => {
   const imp = await importEnReception(connexion, Number(req.body?.import_id));
-  const deja = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id);
+  const famille = ['cosse', 'connecteur', 'bobine'].includes(req.body?.famille) ? req.body.famille : null;
+  const deja = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id, false, famille);
   if (deja) return { palette: await P.vuePalette(connexion, deja), message: `La palette n° ${deja.numero} est déjà ouverte : terminez-la avant d'en ouvrir une autre.` };
-  const p = await P.ouvrirPalette(connexion, imp.id, req.utilisateur.id);
+  const p = await P.ouvrirPalette(connexion, imp.id, req.utilisateur.id, famille);
   await connexion.query("UPDATE imports SET reception = 'en_cours', reception_debut = COALESCE(reception_debut, NOW()) WHERE id = ? AND reception = 'non_commencee'", [imp.id]);
   return { palette: await P.vuePalette(connexion, p), message: `Palette n° ${p.numero} ouverte : les cartons et les cosses séparées scannés vont dessus.` };
 }));
@@ -70,7 +71,9 @@ router.post('/', transaction(async (connexion, req) => {
 // (envoyé depuis la file d'attente du téléphone après une coupure du Wi-Fi)
 router.post('/terminer-ouverte', transaction(async (connexion, req) => {
   const imp = await importEnReception(connexion, Number(req.body?.import_id));
-  const p = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id);
+  // famille : la palette ouverte de cette famille (réception par famille : une palette ouverte par famille)
+  const famille = ['cosse', 'connecteur', 'bobine'].includes(req.body?.famille) ? req.body.famille : null;
+  const p = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id, false, famille);
   if (!p) return { message: 'Aucune palette ouverte : rien à terminer.' };
   return terminer(connexion, p);
 }));
@@ -86,6 +89,9 @@ async function terminer(connexion, p) {
   const r = await P.terminerPalette(connexion, p);
   if (r.supprimee) return { supprimee: true, message: `La palette n° ${p.numero} était vide : elle est annulée.` };
   const aImprimer = r.vue.etiquettes_a_imprimer;
+  if (r.vue.famille === 'bobine') {
+    return { palette: r.vue, message: `Palette n° ${p.numero} terminée : ${r.vue.contenu}. Elle peut être rangée tout de suite (Rangement : le ticket d'une de ses bobines, puis l'emplacement donné), même pendant la réception. La palette suivante s'ouvre à la prochaine bobine.` };
+  }
   return {
     palette: r.vue,
     message: `Palette n° ${p.numero} terminée : ${r.vue.contenu}.${aImprimer ? ` Étiquette${aImprimer > 1 ? 's' : ''} des cartons : sur le web (page Import).` : ''} Elle peut être rangée tout de suite (Rangement), même pendant la réception. La palette suivante s'ouvre au prochain carton.`,
@@ -111,7 +117,7 @@ router.post('/completer', transaction(async (connexion, req) => {
     throw refus(409, avecNumeros(ici.length ? `${code} ne porte pas une palette de connecteurs : on ne complète qu'une palette de connecteurs.` : `${code} est vide : scannez l'étiquette de la place d'une palette de connecteurs.`));
   }
   if (p.descendue_par) throw refus(409, avecNumeros(`La palette de ${code} est déjà descendue par un autre magasinier.`));
-  const ouverte = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id);
+  const ouverte = await P.paletteOuverte(connexion, imp.id, req.utilisateur.id, false, 'connecteur');
   if (ouverte?.famille === 'connecteur' && (await P.cossesDeLaPalette(connexion, ouverte.id)).length) {
     throw refus(409, `Terminez d'abord votre palette n° ${ouverte.numero}, puis descendez la palette à compléter.`);
   }
@@ -144,6 +150,31 @@ router.post('/:id/remettre', transaction(async (connexion, req) => {
   };
 }));
 
+// DELETE /:id/bobines/:controle : bobine scannée par erreur, retirée de la palette de bobines ouverte.
+// Elle redevient « non reçue » : elle se scannera sur sa vraie palette.
+router.delete('/:id/bobines/:controle', transaction(async (connexion, req) => {
+  const p = await paletteEnReception(connexion, req.params.id);
+  if (p.famille !== 'bobine') throw refus(409, `La palette n° ${p.numero} n'est pas une palette de bobines.`);
+  if (p.statut !== 'ouverte') throw refus(409, `La palette n° ${p.numero} est terminée : rouvrez-la pour la modifier.`);
+  const [[x]] = await connexion.query(
+    "SELECT id, reception_id, reference, lot, ticket FROM controles_mobile WHERE id = ? AND palette_cosses_id = ? AND controle = 'reception' FOR UPDATE",
+    [req.params.controle, p.id]
+  );
+  if (!x) throw refus(404, "Cette bobine n'est pas sur la palette");
+  await connexion.query('DELETE FROM controles_mobile WHERE id = ?', [x.id]);
+  await noterCorrection(connexion, req, { importId: p.import_id, reference: x.reference, lot: x.lot, message: `bobine ${nomColis(x)} retirée de la palette n° ${p.numero} (scannée par erreur) : elle n'est plus reçue.` });
+  // Import par référence : la ligne référence + lot est née des scans, elle perd cette bobine
+  const [[ligne]] = await connexion.query(
+    "SELECT r.id, r.quantite FROM receptions r JOIN imports i ON i.id = r.import_id WHERE r.id = ? AND i.mode = 'resume' FOR UPDATE",
+    [x.reception_id]
+  );
+  if (ligne) {
+    if (ligne.quantite > 1) await connexion.query('UPDATE receptions SET quantite = quantite - 1 WHERE id = ?', [ligne.id]);
+    else await connexion.query('DELETE FROM receptions WHERE id = ?', [ligne.id]);
+  }
+  return { palette: await P.vuePalette(connexion, p), message: `Bobine retirée de la palette n° ${p.numero} : elle n'est plus reçue.` };
+}));
+
 // POST /:id/rouvrir : carton ou cosse oubliés ; une seule palette ouverte par magasinier
 router.post('/:id/rouvrir', transaction(async (connexion, req) => {
   const p = await paletteEnReception(connexion, req.params.id);
@@ -152,7 +183,7 @@ router.post('/:id/rouvrir', transaction(async (connexion, req) => {
     return { palette: await P.vuePalette(connexion, p) };
   }
   if (p.statut === 'rangee') throw refus(409, `La palette n° ${p.numero} est déjà rangée : elle ne se rouvre plus.`);
-  const autre = await P.paletteOuverte(connexion, p.import_id, req.utilisateur.id);
+  const autre = await P.paletteOuverte(connexion, p.import_id, req.utilisateur.id, false, p.famille ?? null);
   if (autre) {
     if ((await P.cossesDeLaPalette(connexion, autre.id)).length) {
       throw refus(409, `Terminez d'abord la palette n° ${autre.numero}, puis rouvrez la palette n° ${p.numero}.`);
@@ -161,7 +192,7 @@ router.post('/:id/rouvrir', transaction(async (connexion, req) => {
     await connexion.query('DELETE FROM palettes_cosses WHERE id = ?', [autre.id]);
   }
   await connexion.query("UPDATE palettes_cosses SET statut = 'ouverte', ouverte_par = ?, date_terminee = NULL WHERE id = ?", [req.utilisateur.id, p.id]);
-  await noterCorrection(connexion, req, { importId: p.import_id, message: `palette de cosses n° ${p.numero} rouverte.` });
+  await noterCorrection(connexion, req, { importId: p.import_id, message: `palette ${p.famille === 'bobine' ? 'de bobines' : 'de cosses'} n° ${p.numero} rouverte.` });
   return {
     palette: await P.vuePalette(connexion, { ...p, statut: 'ouverte', ouverte_par: req.utilisateur.id }),
     message: `Palette n° ${p.numero} rouverte : scannez ce qui manque, puis « Terminer la palette ».`,

@@ -60,8 +60,8 @@ router.post('/:id/cosses', transaction(async (connexion, req) => {
   if (!x || x.import_id !== c.import_id) throw refus(404, "Cette cosse n'est pas une cosse séparée de cet import");
   const lot = String(x.ticket ?? '').split('|')[1] ?? null; // « 202614653-2 »
   const vue = await C.vueCarton(connexion, c);
-  if (vue.cosses && (String(c.reference).toUpperCase() !== String(x.reference).toUpperCase() || c.lot !== lot)) {
-    throw refus(409, `Le carton n° ${c.numero} contient ${c.reference} lot ${c.lot} : un carton n'a qu'une référence et un lot.`);
+  if (vue.cosses && String(c.reference).toUpperCase() !== String(x.reference).toUpperCase()) {
+    throw refus(409, `Le carton n° ${c.numero} contient ${c.reference} : un carton n'a qu'une référence (ses lots peuvent être différents).`);
   }
   await connexion.query('UPDATE controles_mobile SET carton_id = ?, palette_cosses_id = COALESCE(?, palette_cosses_id) WHERE id = ?', [c.id, c.palette_id ?? null, x.id]);
   await connexion.query('UPDATE cartons SET reference = ?, lot = ? WHERE id = ?', [vue.cosses ? c.reference : x.reference, vue.cosses ? c.lot : lot, c.id]);
@@ -91,9 +91,11 @@ router.post('/:id/sortir', transaction(async (connexion, req) => {
 // POST /terminer-ouvert { import_id } : termine le carton ouvert de ce magasinier dans l'import, s'il y en a un.
 // Envoyé depuis la file d'attente du téléphone après une coupure du Wi-Fi (le téléphone ne connaît pas le n° du carton).
 router.post('/terminer-ouvert', transaction(async (connexion, req) => {
+  // contenu : 'cosse' ou 'sachet' (réception par famille : un carton de chaque peut être ouvert)
+  const contenu = ['cosse', 'sachet'].includes(req.body?.contenu) ? req.body.contenu : null;
   const [[ouvert]] = await connexion.query(
-    "SELECT id FROM cartons WHERE import_id = ? AND statut = 'ouvert' AND ouvert_par = ? ORDER BY numero DESC LIMIT 1 FOR UPDATE",
-    [Number(req.body?.import_id), req.utilisateur.id]
+    `SELECT id FROM cartons WHERE import_id = ? AND statut = 'ouvert' AND ouvert_par = ? ${contenu ? 'AND contenu = ?' : ''} ORDER BY numero DESC LIMIT 1 FOR UPDATE`,
+    contenu ? [Number(req.body?.import_id), req.utilisateur.id, contenu] : [Number(req.body?.import_id), req.utilisateur.id]
   );
   if (!ouvert) return { message: 'Aucun carton ouvert : rien à terminer.' };
   return terminerCarton(connexion, await cartonEnReception(connexion, ouvert.id));
@@ -116,7 +118,7 @@ async function terminerCarton(connexion, c) {
   await connexion.query("UPDATE cartons SET statut = 'termine', date_termine = NOW() WHERE id = ?", [c.id]);
   return {
     carton: { ...vue, statut: 'termine' },
-    message: `Carton n° ${c.numero} terminé : ${vue.cosses} cosse${vue.cosses > 1 ? 's' : ''} ${c.reference} lot ${c.lot}. Étiquette : sur le web (page Import).`,
+    message: `${c.contenu === 'sachet' ? 'Carton de sachets' : 'Carton'} n° ${c.numero} terminé : ${C.nomContenu(c, vue.cosses)} ${c.reference} lot ${vue.lot}. Étiquette : sur le web (page Import).`,
   };
 }
 

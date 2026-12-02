@@ -1,5 +1,6 @@
 // Cosses plates reçues en cartons (migration 037).
-// Un carton : des cosses d'une seule référence et d'un seul lot, chacune avec son ticket vert.
+// Un carton : des cosses d'une seule référence, chacune avec son ticket vert. Plusieurs lots possibles
+// (décision du 2026-12-01) : ils sont tous notés sur l'étiquette (lot 1, lot 2…) ; cartons.lot garde le 1er lot.
 // Son étiquette (imprimée depuis le web) porte un QR « référence;lot;pièces;JJ/MM/AAAA HH:MM:SS.mmm » :
 // la date système de la 1re impression, à la milliseconde, rend chaque étiquette unique.
 // Un carton est toujours sur une palette de cosses (palettes-cosses.js) : c'est la palette entière qui se range
@@ -17,15 +18,31 @@ const dateEtiquette = (base) => {
 };
 
 // Carton lu en base, sa date d'étiquette en texte (avec les millisecondes)
-const SELECT_CARTON = `SELECT c.id, c.import_id, c.palette_id, pc.numero AS palette_numero, c.numero, c.reference, c.lot, c.statut, c.emplacement, c.ouvert_par,
+const SELECT_CARTON = `SELECT c.id, c.import_id, c.palette_id, pc.numero AS palette_numero, c.numero, c.contenu, c.reference, c.lot, c.statut, c.emplacement, c.ouvert_par,
        DATE_FORMAT(c.date_etiquette, '%Y-%m-%d %H:%i:%s.%f') AS date_etiquette
   FROM cartons c LEFT JOIN palettes_cosses pc ON pc.id = c.palette_id`;
 
 // Lot complet d'un ticket : « 202614653-2 »
 const lotComplet = (ticket) => `${ticket.lot}${ticket.suffixe ? '-' + ticket.suffixe : ''}`;
 
-// QR de l'étiquette d'un carton
-const qrCarton = (c) => `${c.reference};${c.lot};${c.pieces};${dateEtiquette(c.date_etiquette)}`;
+// QR de l'étiquette d'un carton ; plusieurs lots : « 202614653-1/202614654-2 »
+const qrCarton = (c) => `${c.reference};${(c.lots?.length ? c.lots.map((l) => l.lot) : [c.lot]).join('/')};${c.pieces};${dateEtiquette(c.date_etiquette)}`;
+
+// « 3 cosses », « 1 sachet »
+const nomContenu = (carton, n) => `${n} ${carton?.contenu === 'sachet' ? 'sachet' : 'cosse'}${n > 1 ? 's' : ''}`;
+
+// Lots des cosses d'un carton, dans l'ordre des scans : [{ lot, cosses, pieces }] (lot complet « 202614653-2 »)
+function lotsDesCosses(cosses, defaut) {
+  const lots = new Map();
+  for (const x of cosses) {
+    const lot = (x.ticket ? String(x.ticket).split('|')[1] : null) ?? x.lot ?? defaut;
+    const l = lots.get(lot) ?? { lot, cosses: 0, pieces: 0 };
+    l.cosses++;
+    l.pieces = l.pieces === null || x.pieces === null ? null : l.pieces + x.pieces;
+    lots.set(lot, l);
+  }
+  return [...lots.values()];
+}
 
 // Lit le QR d'une étiquette de carton ; null si ce n'est pas une étiquette de carton
 function lireEtiquetteCarton(texte) {
@@ -69,20 +86,23 @@ async function vueCarton(connexion, carton) {
     enStock = tickets.length - Number(sortis[0].n) - Number(descendus[0].n);
   }
   const pieces = cosses.every((x) => x.pieces !== null) ? cosses.reduce((t, x) => t + x.pieces, 0) : null;
+  const lots = lotsDesCosses(cosses, carton.lot);
   return {
     id: carton.id,
     import_id: carton.import_id,
     palette_id: carton.palette_id ?? null,
     palette_numero: carton.palette_numero ?? null,
     numero: carton.numero,
+    contenu: carton.contenu ?? 'cosse', // 'cosse' ou 'sachet' (sachets de connecteurs, migration 046)
     reference: carton.reference,
-    lot: carton.lot,
+    lot: lots.length ? lots.map((l) => l.lot).join(' / ') : carton.lot, // tous ses lots
+    lots,
     statut: carton.statut,
     cosses: cosses.length,
     pieces,
     imprime: !!carton.date_etiquette,
     date_etiquette: carton.date_etiquette ? dateEtiquette(carton.date_etiquette) : null,
-    qr: carton.date_etiquette && pieces !== null ? qrCarton({ ...carton, pieces }) : null,
+    qr: carton.date_etiquette && pieces !== null ? qrCarton({ ...carton, lots, pieces }) : null,
     emplacement: carton.statut === 'range' ? carton.emplacement : null,
     en_stock: enStock, // cosses encore dans le carton (après les sorties et la descente)
     ouvert_export: carton.statut === 'range' && enStock < cosses.filter((x) => x.reception_id).length, // entamé à l'export
@@ -116,4 +136,4 @@ function emplacementPourCarton(occupation, capaciteTampon) {
   return tampon ? { code: tampon, tampon: true } : null;
 }
 
-module.exports = { SELECT_CARTON, lotComplet, lireEtiquetteCarton, qrCarton, dateEtiquette, cossesDuCarton, vueCarton, nouvelleDateEtiquette, emplacementPourCarton };
+module.exports = { nomContenu, SELECT_CARTON, lotComplet, lireEtiquetteCarton, qrCarton, dateEtiquette, cossesDuCarton, vueCarton, nouvelleDateEtiquette, emplacementPourCarton };

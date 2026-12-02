@@ -250,7 +250,12 @@ export interface PaletteCossesImport {
   hors_stock: number;
   en_stock: number; // cosses encore sur la palette (après les sorties)
   etiquettes_a_imprimer: number;
-  contenu: string; // « 3 cartons + 2 cosses séparées · 26 cosses »
+  contenu: string; // « 3 cartons + 2 cosses séparées · 26 cosses » ; bobines : « 6 petites bobines »
+  famille?: 'cosse' | 'connecteur' | 'bobine' | null;
+  // palette de bobines (et de connecteurs) : ses colis, un par ticket vert
+  liste?: { controle_id: number; colis: number | null; reference: string; lot: string; pieces?: number | null }[];
+  taille?: 'petite' | 'moyenne' | 'grande' | null;
+  capacite?: number;
 }
 // Aperçu du fichier collé, avant la création de l'import résumé
 export interface ApercuImportResume {
@@ -299,7 +304,7 @@ export interface ImportArrivage {
   cree_par: string | null;
   ajoute_par: string | null;
   produits: ProduitImport[];
-  // Ordre d'arrivée : on termine l'import le plus ancien avant de passer au suivant
+  // Plusieurs imports en même temps (2026-12-01) : plus d'ordre imposé, bloque_par est toujours null
   ordre_attente: number | null; // 1 = le prochain à ajouter au stock
   bloque_par: { id: number; numero_livraison: string | null; arrivee: string } | null; // import plus ancien à terminer d'abord
   // Réception physique sur le mobile

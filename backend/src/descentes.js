@@ -40,7 +40,7 @@ async function creerDescentes(connexion, { tickets, preparationId = null, export
   const [cartons] = await connexion.query(
     `SELECT DISTINCT ca.id, ca.numero, ca.palette_id, ca.emplacement
      FROM controles_mobile c JOIN cartons ca ON ca.id = c.carton_id
-     WHERE c.ticket IN (?) AND c.controle = 'reception' AND ca.statut = 'range'
+     WHERE c.ticket IN (?) AND c.controle = 'reception' AND ca.statut = 'range' AND ca.contenu = 'cosse' -- sachets : sortent un par un, sans descente
        AND NOT EXISTS (SELECT 1 FROM descentes_carton d WHERE d.carton_id = ca.id)
      FOR UPDATE`,
     [liste]

@@ -310,7 +310,7 @@
         @if ((i.cartons.length || i.palettes_cosses.length) && (!texteRecherche(i) || groupesVus(i).length)) {
           <div class="cartons-import">
             <div class="entete-cartons">
-              <h3 class="titre-lots">Palettes de cosses ({{ i.palettes_cosses.length }}) · {{ i.cartons.length }} carton(s)</h3>
+              <h3 class="titre-lots">Palettes ({{ i.palettes_cosses.length }}){{ i.cartons.length ? ' · ' + i.cartons.length + ' carton(s)' : '' }}</h3>
               <!-- Pas d'impression de toutes les étiquettes de l'import : seulement palette par palette (ou un seul carton) -->
               @if (cartonsAImprimer(i)) {
                 <span class="a-imprimer-total">{{ cartonsAImprimer(i) }} étiquette(s) à imprimer : bouton rouge sur chaque palette</span>
@@ -318,6 +318,7 @@
             </div>
             <p class="aide-impression">
               Une palette se range entière sur un emplacement vide : au rangement, on scanne l'étiquette de n'importe quel carton de la palette (ou le ticket d'une cosse), puis l'emplacement.
+              Palette de bobines (une seule taille) : le ticket vert d'une de ses bobines, puis l'emplacement donné au niveau 0 ; pas d'étiquette à imprimer.
               Imprimez palette par palette : une page « PALETTE N° X » sort avant ses étiquettes, et chaque étiquette porte le n° de sa palette.
               Étiquette 115 × 75 mm (taille du ticket vert) : papier 115 × 75 mm et échelle « Taille réelle » (100 %).
             </p>
@@ -329,20 +330,22 @@
                   </span>
                   @if (g.palette; as p) {
                     <span class="palette-titre">
-                      <strong>Palette n° {{ p.numero }}</strong>
+                      <strong>Palette n° {{ p.numero }} · {{ p.famille === 'connecteur' ? 'connecteurs' : p.famille === 'bobine' ? 'bobines' : 'cosses' }}</strong>
                       <small>{{ p.contenu }}{{ p.pieces !== null ? ' · ' + nombre(p.pieces) + ' pièces' : '' }}</small>
                     </span>
                     @if (p.statut === 'rangee' && p.en_stock < p.cosses) {
-                      <span class="palette-reste">{{ p.en_stock }}/{{ p.cosses }} cosses restantes</span>
+                      <span class="palette-reste">{{ p.en_stock }}/{{ p.cosses }} {{ p.famille === 'bobine' ? 'bobines' : 'cosses' }} restantes</span>
                     }
                     <span class="bilan-ref" [attr.data-statut]="etatPalette(p).ton">
                       {{ p.statut === 'rangee' && p.en_stock ? 'Rangée en ' + (p.emplacement | empl) : etatPalette(p).texte }}
                     </span>
-                    <!-- Étiquettes de cette palette seulement : une page « PALETTE N° X », puis ses cartons -->
+                    <!-- Étiquettes de cette palette seulement : une page « PALETTE N° X », puis ses cartons (pas pour les bobines) -->
+                    @if (p.famille !== 'bobine') {
                     <button type="button" class="btn-imprimer-palette" [class.a-faire]="aImprimerPalette(i, p.id)" [disabled]="impression() === i.id || !imprimablesPalette(i, p.id)" (click)="imprimerPalette(i, p.id)">
                       <svg viewBox="0 0 24 24"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z" /></svg>
                       {{ aImprimerPalette(i, p.id) ? 'Imprimer les ' + aImprimerPalette(i, p.id) + ' étiquette(s) de la palette ' + p.numero : 'Réimprimer la palette ' + p.numero }}
                     </button>
+                    }
                   } @else {
                     <span class="palette-titre"><strong>Cartons sans palette</strong><small>reçus avant les palettes</small></span>
                   }
@@ -351,7 +354,7 @@
                   <div class="table-defilante">
                     <table class="table-cartons">
                       <thead>
-                        <tr><th>Carton</th><th>Référence</th><th>Lot</th><th class="droite">Cosses</th><th class="droite">Pièces</th><th>Étiquette</th><th>État</th><th></th></tr>
+                        <tr><th>Carton</th><th>Référence</th><th>Lot</th><th class="droite">Cosses / sachets</th><th class="droite">Pièces</th><th>Étiquette</th><th>État</th><th></th></tr>
                       </thead>
                       <tbody>
                         @for (c of g.cartons; track c.id) {
@@ -384,6 +387,17 @@
                       </tbody>
                     </table>
                   </div>
+                }
+                @if (g.palette?.famille === 'bobine' ? g.palette : null; as pb) {
+                @if (separeesVues(i, pb.liste ?? []).length) {
+                  <!-- Palette de bobines : ses bobines (une par ticket vert) -->
+                  <div class="palette-separees">
+                    <span class="etiquette-separees">{{ pb.cosses }}/{{ pb.capacite }} bobine(s) {{ pb.taille ? pb.taille + 's' : '' }} sur la palette</span>
+                    @for (b of separeesVues(i, pb.liste ?? []); track b.controle_id) {
+                      <span class="puce-separee"><b class="code">{{ b.reference }}</b> lot {{ b.lot }}{{ b.colis ? ' · colis ' + b.colis : '' }}{{ b.pieces != null ? ' · ' + nombre(b.pieces) : '' }}</span>
+                    }
+                  </div>
+                }
                 }
                 @if (separeesVues(i, g.palette?.separees ?? []).length) {
                   <div class="palette-separees">
