@@ -51,6 +51,10 @@
           <a [routerLink]="l.chemin" routerLinkActive="actif" class="lien" [attr.title]="l.libelle">
             <svg viewBox="0 0 24 24"><path [attr.d]="l.icone" /></svg>
             <span>{{ l.libelle }}</span>
+            @if (l.chemin === '/export' && demandes.enAttente() > 0) {
+              <!-- demandes de la production en attente -->
+              <span class="badge-demandes" [attr.title]="demandes.enAttente() + ' demande(s) de la production'">{{ demandes.enAttente() }}</span>
+            }
           </a>
         }
 
@@ -85,6 +89,9 @@
     <main class="contenu">
       <router-outlet />
     </main>
+
+    <!-- nouvelle demande d'un filiste : carte en bas à droite, son -->
+    <app-notifications-demandes />
 
     @if (toast.message()) {
       <div class="toast" [class.toast-erreur]="toast.erreur()" role="status">{{ toast.message() }}</div>

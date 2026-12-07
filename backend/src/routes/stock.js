@@ -432,7 +432,7 @@ router.get('/verification', async (req, res, next) => {
 const ORIGINES = { deplacement: 'Déplacement', plan_import: "Plan d'import modifié", automatique: 'Automatique', regroupement: 'Ranger le magasin', inventaire: 'Inventaire', suppression_import: "Suppression d'un import" };
 const TYPES = { bobine: 'Bobine', cosse: 'Cosse', connecteur: 'Connecteur' };
 const TAILLES = { grande: 'grande', moyenne: 'moyenne', petite: 'petite' };
-const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier' };
+const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste' };
 
 const libelleType = (m) => TYPES[m.type] + (m.taille_bobine ? ' ' + TAILLES[m.taille_bobine] : '');
 

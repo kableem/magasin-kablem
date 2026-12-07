@@ -1,7 +1,8 @@
 // Modèles partagés avec l'API (mêmes noms que l'application web : frontend/src/app/services)
 import { codeDuNumero, estCodeValide } from './plan';
 
-export type Role = 'admin' | 'chef_magasin' | 'magasinier';
+// filiste (migration 048) : la production, sur le mobile seulement ; il demande du matériel au magasin
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste';
 
 export interface Utilisateur {
   id: number;
@@ -20,6 +21,31 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   admin: 'Administrateur',
   chef_magasin: 'Chef de magasin',
   magasinier: 'Magasinier',
+  filiste: 'Filiste',
+};
+
+// Demande de matériel du filiste (migration 048)
+export type StatutDemande = 'en_attente' | 'en_preparation' | 'servie' | 'refusee' | 'annulee';
+export interface DemandeMateriel {
+  id: number;
+  reference: string;
+  quantite: number | null; // quantité demandée (comme une sortie : 1, 2… colis)
+  destination: string;
+  urgente?: boolean | number; // demande urgente (migration 050) : en premier pour le magasin
+  statut: StatutDemande;
+  motif_refus: string | null;
+  colis: number | null;
+  date_demande: string;
+  date_prise: string | null;
+  date_fin: string | null;
+  demandeur_matricule: string | null;
+  magasinier_matricule: string | null; // qui a sorti (ou refusé) la demande
+  disponible?: number; // magasin : quantité de la référence en stock (moins les sorties en préparation)
+}
+// filiste : une référence du catalogue Articles (aide à la saisie ; jamais le stock)
+export interface ReferenceDemandable { reference: string; famille: string }
+export const LIBELLES_DEMANDE: Record<StatutDemande, string> = {
+  en_attente: 'En attente', en_preparation: 'En préparation', servie: 'Servie', refusee: 'Refusée', annulee: 'Annulée',
 };
 
 export type TypeProduit = 'bobine' | 'cosse' | 'connecteur';

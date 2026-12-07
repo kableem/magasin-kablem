@@ -21,6 +21,10 @@ router.post('/login', async (req, res, next) => {
     if (!valide) return res.status(401).json({ message: 'Matricule ou mot de passe incorrect' });
     if (!utilisateur.actif) return res.status(403).json({ message: 'Compte désactivé, contactez l\'administrateur' });
     if (!ROLES.includes(utilisateur.role)) return res.status(403).json({ message: MESSAGE_ROLE_SUPPRIME });
+    // le filiste travaille sur le téléphone seulement (demandes de matériel)
+    if (utilisateur.role === 'filiste' && req.body.appareil !== 'mobile') {
+      return res.status(403).json({ message: "Compte filiste : connectez-vous sur l'application mobile (demandes de matériel)." });
+    }
 
     await db.query('UPDATE utilisateurs SET derniere_connexion = NOW() WHERE id = ?', [utilisateur.id]);
 

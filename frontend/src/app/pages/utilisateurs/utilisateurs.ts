@@ -56,6 +56,7 @@ export class Utilisateurs implements OnInit {
       admins: liste.filter((u) => u.role === 'admin').length,
       chefs: liste.filter((u) => u.role === 'chef_magasin').length,
       magasiniers: liste.filter((u) => u.role === 'magasinier').length,
+      filistes: liste.filter((u) => u.role === 'filiste').length,
       inactifs: liste.filter((u) => !u.actif).length,
     };
   });

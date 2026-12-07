@@ -11,9 +11,10 @@ import { Destination, PreparationExport, ResultatControle } from './modeles';
 export class ExportService {
   private http = inject(HttpClient);
 
-  preparer(reference: string, quantite: number, destination: Destination): Promise<PreparationExport> {
+  // demandeId : sortie pour une demande du filiste (elle passe « en préparation », puis « servie »)
+  preparer(reference: string, quantite: number, destination: Destination, demandeId?: number): Promise<PreparationExport> {
     return firstValueFrom(
-      this.http.post<PreparationExport>(api('/mobile/export/preparer'), { uuid: nouvelUuid(), reference, quantite, destination })
+      this.http.post<PreparationExport>(api('/mobile/export/preparer'), { uuid: nouvelUuid(), reference, quantite, destination, demande_id: demandeId })
     );
   }
 

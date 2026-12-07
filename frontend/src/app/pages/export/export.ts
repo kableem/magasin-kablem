@@ -1,7 +1,7 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { DemandesProduction } from './demandes-production';
 import {
   ExportProduction,
   ReceptionService,
@@ -15,12 +15,15 @@ import {
 // (bouton « Exporter ») : les lots et les emplacements sont imposés par le FIFO.
 @Component({
   selector: 'app-export',
-  imports: [FormsModule, DatePipe, RouterLink],
+  imports: [FormsModule, DatePipe, DemandesProduction],
   templateUrl: './export.html',
   styleUrl: './export.css',
 })
 export class Export implements OnInit {
   private service = inject(ReceptionService);
+  // Deux vues : les demandes de la production (par défaut) et le détail des sorties
+  readonly vue = signal<'demandes' | 'sorties'>('demandes');
+  readonly nbDemandes = signal(0); // demandes à servir (badge du bouton)
 
   readonly types = TYPES_PRODUIT;
   readonly libelle = libelleProduit;

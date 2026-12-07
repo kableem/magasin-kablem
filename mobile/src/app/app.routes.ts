@@ -13,6 +13,8 @@ export const routes: Routes = [
   { path: 'consulter', canActivate: [connecteGuard], loadComponent: () => import('./pages/consulter/consulter.page').then((m) => m.ConsulterPage) },
   // lien imprimé sur les étiquettes d'emplacement (ouvert par l'appareil photo du téléphone)
   { path: 'e/:code', canActivate: [connecteGuard], loadComponent: () => import('./pages/consulter/consulter.page').then((m) => m.ConsulterPage) },
+  // filiste : demandes de matériel au magasin (sa seule page)
+  { path: 'demande', canActivate: [connecteGuard], loadComponent: () => import('./pages/demande/demande.page').then((m) => m.DemandePage) },
   { path: 'attente', canActivate: [connecteGuard], loadComponent: () => import('./pages/attente/attente.page').then((m) => m.AttentePage) },
   { path: '', redirectTo: 'menu', pathMatch: 'full' },
   { path: '**', redirectTo: 'menu' },

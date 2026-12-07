@@ -84,6 +84,8 @@ app.use('/api/mobile/descente', verifierToken, exigerMagasin(), mobileDescenteRo
 app.use('/api/mobile/ranger', verifierToken, exigerMagasin(), mobileRangerRoutes);
 app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInventaireRoutes);
 app.use('/api/journal', verifierToken, exigerGestionnaire(), journalRoutes);
+// demandes de matériel : le filiste (ses demandes) et le magasin (les servir) ; rôles vérifiés route par route
+app.use('/api/mobile/demandes', verifierToken, require('./routes/mobile-demandes'));
 app.use('/api/mobile', verifierToken, exigerMagasin(), mobileRoutes);
 
 // Sur le serveur : le web et le mobile compilés (npm run build) sont servis par l'API elle-même,

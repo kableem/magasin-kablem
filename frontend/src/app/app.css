@@ -228,3 +228,7 @@
 /* Icône de l'utilisateur (la barre affiche le matricule, pas le nom) */
 .avatar svg { width: 20px; height: 20px; fill: currentColor; }
 .identite strong { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+
+/* Demandes de la production en attente (badge du lien Export) */
+.badge-demandes { margin-left: auto; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; font-size: 12px; font-weight: 800; color: #fff; background: var(--rouge); border-radius: 99px; box-shadow: 0 0 0 3px rgba(224, 34, 34, 0.25); animation: pulse-demandes 1.6s ease-in-out infinite; }
+@keyframes pulse-demandes { 0%, 100% { box-shadow: 0 0 0 3px rgba(224, 34, 34, 0.25); } 50% { box-shadow: 0 0 0 7px rgba(224, 34, 34, 0); } }

@@ -1,0 +1,162 @@
+import { Component, OnDestroy, OnInit, computed, inject, output, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { formatNombre } from '../../services/reception';
+
+type StatutDemande = 'en_attente' | 'en_preparation' | 'servie' | 'refusee' | 'annulee';
+interface DemandeMateriel {
+  id: number;
+  reference: string;
+  quantite: number | null; // quantité demandée (comme une sortie)
+  destination: string;
+  urgente?: boolean | number; // en premier (migration 050)
+  statut: StatutDemande;
+  motif_refus: string | null;
+  colis: number | null;
+  date_demande: string;
+  date_fin: string | null;
+  demandeur_matricule: string | null;
+  magasinier_matricule: string | null; // qui a sorti (ou refusé)
+}
+
+const LIBELLES: Record<StatutDemande, string> = {
+  en_attente: 'En attente', en_preparation: 'En préparation', servie: 'Servie', refusee: 'Refusée', annulee: 'Annulée',
+};
+
+// Demandes de matériel des filistes (migration 048), page Export du web : à servir (préparées sur le mobile, Export)
+// et traitées (7 derniers jours). Date, heure et matricule du filiste. Mise à jour toutes les 30 secondes.
+@Component({
+  selector: 'app-demandes-production',
+  standalone: true,
+  imports: [DatePipe],
+  template: `
+    <section class="carte demandes">
+      <header>
+        <div>
+          <h2>Demandes de la production</h2>
+        </div>
+        <div class="onglets" role="tablist">
+          <button type="button" role="tab" [class.actif]="onglet() === 'a_servir'" [attr.aria-selected]="onglet() === 'a_servir'" (click)="onglet.set('a_servir')">
+            À servir <span class="nb" [class.alerte]="aServir().length > 0">{{ aServir().length }}</span>
+          </button>
+          <button type="button" role="tab" [class.actif]="onglet() === 'traitees'" [attr.aria-selected]="onglet() === 'traitees'" (click)="onglet.set('traitees')">
+            Traitées (7 jours) <span class="nb">{{ traitees().length }}</span>
+          </button>
+        </div>
+      </header>
+
+      @if (erreur()) {
+        <p class="erreur">{{ erreur() }}</p>
+      }
+
+      <div class="defilante">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th><th>Heure</th><th>Matricule</th><th>Référence</th><th class="droite">Quantité</th>
+              <th>Destination</th><th>Sortie par</th><th>État</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (d of lignes(); track d.id) {
+              <tr [attr.data-statut]="d.statut" [class.urgente]="!!d.urgente">
+                <td><span class="case">{{ d.date_demande | date: 'dd/MM/yyyy' }}</span></td>
+                <td><span class="case heure">{{ d.date_demande | date: 'HH:mm' }}</span></td>
+                <td><span class="case mono">{{ d.demandeur_matricule ?? '—' }}</span></td>
+                <td class="mono ref">{{ d.reference }}@if (d.urgente) { <span class="badge-urgent">URGENT</span> }</td>
+                <td class="droite"><strong>{{ d.quantite ?? '—' }}</strong></td>
+                <td><span class="dest">{{ d.destination }}</span></td>
+                <!-- vide jusqu'à la sortie ; ensuite le matricule du magasinier qui a sorti le produit -->
+                <td class="resultat">
+                  @if (d.statut === 'servie') {
+                    <span class="case mono">{{ d.magasinier_matricule ?? '—' }}</span>
+                    @if (d.date_fin) { <small class="quand">{{ d.date_fin | date: 'dd/MM/yyyy HH:mm' }}</small> }
+                  } @else if (d.statut === 'refusee') {
+                    <span class="manque">Refusée : {{ d.motif_refus }}</span>
+                  }
+                </td>
+                <td><span class="statut" [attr.data-statut]="d.statut">{{ libelles[d.statut] }}</span></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8" class="vide">{{ onglet() === 'a_servir' ? 'Aucune demande à servir.' : 'Aucune demande traitée ces 7 derniers jours.' }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `,
+  styles: `
+    .demandes { margin-bottom: 18px; padding: 16px 18px; }
+    header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    h2 { margin: 0; font-size: 18px; color: var(--nuit); }
+    header p { margin: 4px 0 0; font-size: 13px; color: var(--gris); }
+    .onglets { display: inline-flex; padding: 3px; background: #eef1f6; border-radius: 10px; }
+    .onglets button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font: inherit; font-size: 13.5px; font-weight: 700; color: var(--gris); background: none; border: 0; border-radius: 8px; cursor: pointer; }
+    .onglets button.actif { color: #fff; background: var(--nuit); }
+    .nb { padding: 0 8px; font-size: 12px; color: var(--nuit); background: #fff; border-radius: 99px; }
+    .nb.alerte { color: #fff; background: var(--rouge); }
+    .erreur { margin: 0 0 10px; padding: 8px 12px; color: #b81818; background: #fde8e8; border-radius: 8px; }
+    .defilante { overflow-x: auto; border: 1px solid var(--bord); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th { padding: 9px 10px; text-align: left; font-size: 11.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--gris); background: #f4f6fb; white-space: nowrap; }
+    td { padding: 8px 10px; border-top: 1px solid var(--bord); vertical-align: middle; }
+    tr[data-statut='en_attente'] td:first-child { box-shadow: inset 4px 0 0 var(--rouge); }
+    tr[data-statut='en_preparation'] td:first-child { box-shadow: inset 4px 0 0 #1a5bb5; }
+    tr.urgente td { background: #fff4f4; }
+    tr.urgente td:first-child { box-shadow: inset 5px 0 0 #e02222 !important; }
+    .badge-urgent { display: inline-block; margin-left: 8px; padding: 2px 8px; font-family: inherit; font-size: 11px; font-weight: 900; letter-spacing: 0.04em; color: #fff; background: #e02222; border-radius: 99px; }
+    .case { display: inline-block; padding: 3px 9px; font-weight: 700; color: var(--nuit); background: #f1f4fa; border: 1px solid var(--bord); border-radius: 7px; white-space: nowrap; }
+    .case.heure { color: #fff; background: var(--nuit); border-color: var(--nuit); }
+    .mono { font-family: Consolas, monospace; }
+    .ref { font-weight: 800; color: var(--nuit); }
+    .droite { text-align: right; }
+    .dest { display: inline-block; padding: 3px 10px; font-size: 12px; font-weight: 800; color: #fff; background: #1a3b8c; border-radius: 99px; }
+    .quand { margin-left: 8px; color: var(--gris); }
+    .resultat { color: var(--nuit); white-space: nowrap; }
+    .manque { color: #a34b00; font-weight: 700; }
+    .statut { display: inline-block; padding: 3px 10px; font-size: 12px; font-weight: 800; border-radius: 99px; white-space: nowrap; }
+    .statut[data-statut='en_attente'] { color: #a34b00; background: #fff1e0; }
+    .statut[data-statut='en_preparation'] { color: #1a5bb5; background: #e7f0fc; }
+    .statut[data-statut='servie'] { color: #0f6a3a; background: #e3f5ec; }
+    .statut[data-statut='refusee'] { color: #b81818; background: #fde8e8; }
+    .statut[data-statut='annulee'] { color: #6b7385; background: #eef1f6; }
+    .vide { padding: 18px; text-align: center; color: var(--gris); }
+  `,
+})
+export class DemandesProduction implements OnInit, OnDestroy {
+  private http = inject(HttpClient);
+  readonly nombre = formatNombre;
+  readonly libelles = LIBELLES;
+  readonly onglet = signal<'a_servir' | 'traitees'>('a_servir');
+  readonly aServir = signal<DemandeMateriel[]>([]);
+  readonly traitees = signal<DemandeMateriel[]>([]);
+  readonly erreur = signal('');
+  readonly aServirNombre = output<number>({ alias: 'aServir' }); // nombre de demandes à servir (badge de la page)
+  readonly lignes = computed(() => (this.onglet() === 'a_servir' ? this.aServir() : this.traitees()));
+  private minuterie: ReturnType<typeof setInterval> | undefined;
+
+  ngOnInit(): void {
+    void this.charger();
+    this.minuterie = setInterval(() => void this.charger(), 30000);
+  }
+
+  ngOnDestroy(): void {
+    clearInterval(this.minuterie);
+  }
+
+  async charger(): Promise<void> {
+    try {
+      const [a, t] = await Promise.all([
+        firstValueFrom(this.http.get<DemandeMateriel[]>('/api/mobile/demandes')),
+        firstValueFrom(this.http.get<DemandeMateriel[]>('/api/mobile/demandes/historique')),
+      ]);
+      this.aServir.set(a);
+      this.aServirNombre.emit(a.length);
+      this.traitees.set(t);
+      this.erreur.set('');
+    } catch {
+      this.erreur.set('Demandes de la production : chargement impossible (serveur injoignable).');
+    }
+  }
+}

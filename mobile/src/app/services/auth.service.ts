@@ -89,7 +89,8 @@ export const jetonInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
   const token = auth.session()?.token;
   const requete = token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
-  if (token) auth.action();
+  // la surveillance automatique (nouvelles demandes) ne compte pas comme une action : les 30 minutes restent
+  if (token && !req.headers.has('X-Kablem-Surveillance')) auth.action();
   return next(requete).pipe(
     catchError((err: HttpErrorResponse) => {
       // session fermée (compte libéré, ouvert ailleurs) ou expirée : retour à la connexion avec le message
@@ -102,6 +103,12 @@ export const jetonInterceptor: HttpInterceptorFn = (req, next) => {
 // Pas connecté : connexion, puis retour à la page demandée (ex. lien d'une étiquette /e/D011)
 export const connecteGuard: CanActivateFn = (_route, etat) => {
   const auth = inject(AuthService);
-  if (auth.session()) return true;
+  const s = auth.session();
+  if (s) {
+    // le filiste n'a que ses demandes de matériel ; les autres rôles n'ont pas cette page
+    const page = etat.url.split('?')[0];
+    if (s.utilisateur.role === 'filiste') return page === '/demande' ? true : inject(Router).createUrlTree(['/demande']);
+    return page === '/demande' ? inject(Router).createUrlTree(['/menu']) : true;
+  }
   return inject(Router).createUrlTree(['/connexion'], { queryParams: etat.url && etat.url !== '/' ? { retour: etat.url } : {} });
 };

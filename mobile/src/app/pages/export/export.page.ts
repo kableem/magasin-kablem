@@ -7,6 +7,7 @@ import { AlertController, IonButton, IonContent, IonFooter, IonIcon, IonSpinner,
 import { addIcons } from 'ionicons';
 import {
   checkmark, closeOutline, qrCodeOutline, remove, add, arrowForward, alertCircle, cubeOutline, flagOutline, layersOutline, homeOutline, searchOutline, closeCircle,
+  personOutline, timeOutline, chatbubbleOutline, playOutline, refreshOutline, flash,
 } from 'ionicons/icons';
 import { Lecture, ScannerComponent } from '../../composants/scanner.component';
 import { ResultatComponent } from '../../composants/resultat.component';
@@ -17,8 +18,9 @@ import { ExportService } from '../../services/export.service';
 import { AuthService } from '../../services/auth.service';
 import { RetourService } from '../../services/retour.service';
 import { NavigationService } from '../../services/navigation.service';
+import { DemandesService } from '../../services/demandes.service';
 import {
-  DESTINATIONS, Descente, Destination, LIBELLES_TYPE, LignePreparation, PreparationExport, ResultatControle, referenceEtLot, codeEmplacement, nombre,
+  DESTINATIONS, DemandeMateriel, Descente, Destination, LIBELLES_TYPE, LignePreparation, PreparationExport, ResultatControle, referenceEtLot, codeEmplacement, nombre,
 } from '../../services/modeles';
 
 // Sortie vers la production : l'API impose le FIFO (lots et emplacements) et vérifie chaque prise.
@@ -39,7 +41,69 @@ import {
         <!-- 1. Demande : le ticket du produit donne la référence, puis quantité et destination -->
         <app-scanner [fixe]="false" [actif]="!envoi()" attendu="ticket" consigne="Ticket du produit à sortir" [resultat]="resultat()" (lecture)="lireReference($event)"></app-scanner>
 
+        @if (demandes().length) {
+          <!-- Demandes de la production (filistes) : la plus ancienne d'abord ; « Préparer » lance la sortie -->
+          <section class="demandes-prod">
+            <div class="tete-dp">
+              <h2>Demandes de la production <span class="nb-dp">{{ demandesEnAttente() }}</span></h2>
+              <button type="button" class="rafraichir-dp" (click)="chargerDemandes()" aria-label="Actualiser"><ion-icon name="refresh-outline"></ion-icon></button>
+            </div>
+            @for (d of demandes(); track d.id) {
+              <article class="dp k-apparait" [attr.data-statut]="d.statut" [class.urgente]="!!d.urgente" [class.choisie]="demandeChoisie()?.id === d.id">
+                @if (d.urgente) {
+                  <span class="dp-urgent"><ion-icon name="flash"></ion-icon> URGENT</span>
+                }
+                <div class="dp-l1">
+                  <b class="mono">{{ d.reference }}</b>
+                  <span class="dp-dest"><ion-icon name="flag-outline"></ion-icon>{{ d.destination }}</span>
+                </div>
+                <p class="dp-l2"><strong>Quantité : {{ d.quantite ?? '—' }}</strong> · en stock : {{ d.disponible ?? 0 }}</p>
+                <!-- date, heure et matricule de la demande, chacun dans sa case -->
+                <div class="dp-cases">
+                  <span class="dp-case"><small>Date</small><b>{{ d.date_demande | date: 'dd/MM/yyyy' }}</b></span>
+                  <span class="dp-case heure"><small>Heure</small><b>{{ d.date_demande | date: 'HH:mm' }}</b></span>
+                  <span class="dp-case"><small>Matricule</small><b class="mono">{{ d.demandeur_matricule ?? '—' }}</b></span>
+                </div>
+                @if (d.statut === 'en_preparation') {
+                  <p class="dp-info">En préparation</p>
+                } @else {
+                  @if (!d.disponible || (d.quantite ?? 0) > d.disponible) {
+                    <p class="dp-prop manque">{{ !d.disponible ? 'Pas en stock' : 'Stock insuffisant : ' + d.disponible + ' en stock' }}</p>
+                  }
+                  @if (refus() === d.id) {
+                    <div class="dp-refus">
+                      <div class="motifs">
+                        @for (m of motifs; track m) {
+                          <button type="button" [class.actif]="motifRefus === m" (click)="motifRefus = m">{{ m }}</button>
+                        }
+                      </div>
+                      <input name="motif-refus" placeholder="Motif du refus" maxlength="255" [(ngModel)]="motifRefus" [ngModelOptions]="{ standalone: true }" />
+                      <div class="dp-actions">
+                        <button type="button" class="secondaire" (click)="refus.set(null)">Retour</button>
+                        <button type="button" class="refuser" [disabled]="!motifRefus.trim() || envoi()" (click)="refuser(d)">Refuser la demande</button>
+                      </div>
+                    </div>
+                  } @else {
+                    <div class="dp-actions">
+                      <button type="button" class="secondaire" (click)="ouvrirRefus(d)">Refuser</button>
+                      <button type="button" class="preparer" [disabled]="envoi() || !d.disponible" (click)="servir(d)">
+                        <ion-icon name="play-outline"></ion-icon> Préparer
+                      </button>
+                    </div>
+                  }
+                }
+              </article>
+            }
+          </section>
+        }
+
         <form id="demande" (ngSubmit)="preparer()">
+          @if (demandeChoisie(); as dc) {
+            <div class="pour-demande">
+              <span>Pour la demande du matricule <b>{{ dc.demandeur_matricule }}</b> : quantité {{ dc.quantite ?? '—' }} · {{ dc.destination }}</span>
+              <button type="button" (click)="oublierDemande()" aria-label="Ne plus lier la sortie à la demande"><ion-icon name="close-circle"></ion-icon></button>
+            </div>
+          }
           <label class="k-libelle" for="reference">Référence</label>
           <!-- la référence demandée par la production : tapée au clavier (suggestions du stock) ou ticket scanné -->
           <div class="reference-saisie" [class.remplie]="!!reference">
@@ -220,6 +284,52 @@ import {
     .pieces-ligne { display: block; font-size: 12px; font-weight: 600; color: var(--k-gris); }
     .actions { display: flex; gap: 10px; }
     .suivant { flex: 1; }
+    .demandes-prod { margin: 14px 0 16px; }
+    .tete-dp { display: flex; align-items: center; justify-content: space-between; }
+    .tete-dp h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 900; color: var(--k-nuit); }
+    .nb-dp { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; font-size: 14px; color: #fff; background: var(--k-rouge); border-radius: 99px; }
+    .rafraichir-dp { display: grid; place-items: center; width: 40px; height: 40px; font-size: 19px; color: var(--k-marine); background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 50%; }
+    .dp { position: relative; margin-top: 10px; padding: 12px 14px 12px 18px; background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 18px; box-shadow: var(--k-ombre); overflow: hidden; }
+    .dp::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--k-rouge); }
+    .dp[data-statut='en_preparation'] { opacity: 0.8; }
+    .dp[data-statut='en_preparation']::before { background: #1a5bb5; }
+    .dp.urgente { border: 2px solid #e02222; background: linear-gradient(180deg, #fff1f1, #fff 40%); }
+    .dp.urgente::before { width: 8px; background: #e02222; }
+    .dp-urgent { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 6px; padding: 3px 10px; font-size: 12px; font-weight: 900; letter-spacing: 0.05em; color: #fff; background: #e02222; border-radius: 99px; animation: clignote 1.4s ease-in-out infinite; }
+    @keyframes clignote { 50% { opacity: 0.65; } }
+    .dp.choisie { border-color: var(--k-marine); box-shadow: 0 0 0 3px rgba(26, 59, 140, 0.18); }
+    .dp-l1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .dp-l1 b { font-size: 18px; color: var(--k-nuit); overflow-wrap: anywhere; }
+    .dp-dest { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 13px; font-weight: 800; color: #fff; background: var(--k-marine); border-radius: 99px; }
+    .dp-l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 0; font-size: 14px; color: var(--k-texte); }
+    .dp-l2 strong { font-size: 15px; color: var(--k-nuit); }
+    .dp-l2 ion-icon, .dp-com ion-icon { font-size: 14px; color: var(--k-gris); }
+    .dp-cases { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 6px; margin-top: 8px; }
+    .dp-case { display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; background: var(--k-fond); border: 1px solid var(--k-bord); border-radius: 12px; }
+    .dp-case small { font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--k-gris); }
+    .dp-case b { font-size: 16px; font-weight: 900; color: var(--k-nuit); }
+    .dp-case.heure { background: var(--k-nuit); border-color: var(--k-nuit); }
+    .dp-case.heure small { color: #cfd6ee; }
+    .dp-case.heure b { color: #fff; }
+    .dp-com { display: flex; gap: 6px; align-items: center; margin: 4px 0 0; font-size: 13.5px; color: var(--k-gris); }
+    .dp-info { margin: 8px 0 0; font-size: 13.5px; font-weight: 800; color: #1a5bb5; }
+    .dp-prop { margin: 8px 0 0; padding: 8px 10px; font-size: 13.5px; color: #0d5c33; background: var(--k-vert-clair); border-radius: 10px; }
+    .dp-prop.manque { color: #8a4b00; background: var(--k-orange-clair); }
+    .dp-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .dp-actions button { min-height: 46px; padding: 0 16px; font: inherit; font-size: 15px; font-weight: 800; border: 0; border-radius: 14px; }
+    .dp-actions .secondaire { color: var(--k-marine); background: var(--k-fond); border: 1px solid var(--k-bord); }
+    .dp-actions .preparer { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: #fff; background: linear-gradient(135deg, var(--k-rouge), #b5121b); }
+    .dp-actions .preparer:disabled { opacity: 0.45; }
+    .dp-actions .refuser { flex: 1; color: #fff; background: var(--k-erreur); }
+    .dp-actions .refuser:disabled { opacity: 0.45; }
+    .dp-refus { margin-top: 10px; }
+    .motifs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .motifs button { padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; color: var(--k-nuit); background: var(--k-fond); border: 1px solid var(--k-bord); border-radius: 99px; }
+    .motifs button.actif { color: #fff; background: var(--k-erreur); border-color: var(--k-erreur); }
+    .dp-refus input { width: 100%; min-height: 46px; margin-top: 8px; padding: 0 12px; font: inherit; font-size: 15px; background: var(--k-fond); border: 2px solid var(--k-bord); border-radius: 12px; }
+    .pour-demande { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px 12px; font-size: 14px; color: var(--k-nuit); background: #e7f0fc; border-radius: 12px; }
+    .pour-demande span { flex: 1; }
+    .pour-demande button { display: grid; place-items: center; padding: 0; font-size: 22px; color: var(--k-gris); background: none; border: 0; }
     .fifo { display: flex; gap: 12px; padding: 14px 16px; color: var(--k-nuit); background: linear-gradient(135deg, #fff, #fff4f3); border: 1px solid #f6d0cd; border-radius: 18px; }
     .fifo ion-icon { flex: none; font-size: 28px; color: var(--k-rouge); }
     .fifo p { margin: 0; font-size: 14.5px; line-height: 1.4; }
@@ -316,6 +426,14 @@ export class ExportPage implements OnInit {
   readonly resultat = signal<ResultatControle | null>(null);
   readonly emplacement = signal<{ texte: string | null; manuel: boolean } | null>(null);
   readonly destination = signal<Destination | null>(null);
+  // Demandes de la production (filistes, migration 048)
+  private demandesService = inject(DemandesService);
+  readonly demandes = signal<DemandeMateriel[]>([]);
+  readonly demandesEnAttente = computed(() => this.demandes().filter((d) => d.statut === 'en_attente').length);
+  readonly demandeChoisie = signal<DemandeMateriel | null>(null);
+  readonly refus = signal<number | null>(null);
+  readonly motifs = ['Stock insuffisant', 'Référence pas en stock', 'Demande en double'];
+  motifRefus = '';
   reference = '';
   quantite = 1;
   // Saisie au clavier : références en stock proposées pendant la frappe
@@ -341,7 +459,7 @@ export class ExportPage implements OnInit {
   });
 
   constructor() {
-    addIcons({ checkmark, closeOutline, qrCodeOutline, remove, add, arrowForward, alertCircle, cubeOutline, flagOutline, layersOutline, homeOutline, searchOutline, closeCircle });
+    addIcons({ checkmark, closeOutline, qrCodeOutline, remove, add, arrowForward, alertCircle, cubeOutline, flagOutline, layersOutline, homeOutline, searchOutline, closeCircle, personOutline, timeOutline, chatbubbleOutline, playOutline, refreshOutline, flash });
   }
 
   // Une sortie commencée est reprise (application fermée, téléphone éteint…)
@@ -350,6 +468,7 @@ export class ExportPage implements OnInit {
       const [prep, descente] = await Promise.all([this.service.enCours(), this.descentes.enCours()]);
       this.prep.set(prep);
       this.descente.set(descente);
+      if (!prep) void this.chargerDemandes();
     } catch (e) {
       this.erreur.set(this.messageErreur(e as HttpErrorResponse));
     } finally {
@@ -417,7 +536,8 @@ export class ExportPage implements OnInit {
     this.envoi.set(true);
     this.erreur.set('');
     try {
-      this.prep.set(await this.service.preparer(this.reference.trim().toUpperCase(), Number(this.quantite), d));
+      this.prep.set(await this.service.preparer(this.reference.trim().toUpperCase(), Number(this.quantite), d, this.demandeChoisie()?.id));
+      this.demandeChoisie.set(null);
       this.resultat.set(null);
       this.emplacement.set(null);
     } catch (e) {
@@ -425,6 +545,7 @@ export class ExportPage implements OnInit {
       if (err.error?.code === 'descente_requise' && err.error.descente) this.descente.set(err.error.descente);
       else this.erreur.set(this.messageErreur(err));
       this.retour.signaler('rouge');
+      void this.chargerDemandes();
     } finally {
       this.envoi.set(false);
     }
@@ -520,6 +641,53 @@ export class ExportPage implements OnInit {
     this.referenceChoisie.set(false);
     this.quantite = 1;
     this.destination.set(null);
+    this.demandeChoisie.set(null);
+    this.refus.set(null);
+    void this.chargerDemandes();
+  }
+
+  async chargerDemandes(): Promise<void> {
+    try {
+      this.demandes.set(await this.demandesService.aServir());
+    } catch {
+      // pas de réseau : la liste reviendra
+    }
+  }
+
+  // « Préparer » : la sortie de la quantité demandée est lancée tout de suite (FIFO) ; si le stock ne suffit pas (ou
+  // ancienne demande sans quantité), le formulaire est pré-rempli et le magasinier choisit la quantité
+  servir(d: DemandeMateriel): void {
+    this.refus.set(null);
+    this.choisirReference(d.reference);
+    this.destination.set(d.destination as Destination);
+    this.demandeChoisie.set(d);
+    const disponible = d.disponible ?? 0;
+    this.quantite = Math.max(1, Math.min(d.quantite ?? 1, disponible || 1));
+    if (d.quantite && d.quantite <= disponible) void this.preparer();
+  }
+
+  oublierDemande(): void {
+    this.demandeChoisie.set(null);
+  }
+
+  ouvrirRefus(d: DemandeMateriel): void {
+    this.motifRefus = '';
+    this.refus.set(d.id);
+  }
+
+  async refuser(d: DemandeMateriel): Promise<void> {
+    if (!this.motifRefus.trim()) return;
+    this.envoi.set(true);
+    try {
+      await this.demandesService.refuser(d.id, this.motifRefus.trim());
+      this.refus.set(null);
+      if (this.demandeChoisie()?.id === d.id) this.demandeChoisie.set(null);
+    } catch (e) {
+      this.erreur.set(this.messageErreur(e as HttpErrorResponse));
+    } finally {
+      this.envoi.set(false);
+      await this.chargerDemandes();
+    }
   }
 
   private messageErreur(e: HttpErrorResponse): string {

@@ -25,6 +25,7 @@ const { verrouillerStock, libererStock } = require('../verrou-stock');
 const { outils } = require('./mobile');
 const { expirerPreparations, retirerReserves } = require('../reservations');
 const D = require('../descentes');
+const Demandes = require('./mobile-demandes');
 
 const { enregistrer, operation, UUID } = outils;
 const router = express.Router();
@@ -108,7 +109,8 @@ router.get('/references', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/mobile/export/preparer  { uuid, reference, quantite, destination }
+// POST /api/mobile/export/preparer  { uuid, reference, quantite, destination, demande_id? }
+// demande_id : sortie pour une demande du filiste (migration 048) : la demande passe « en préparation »
 router.post('/preparer', async (req, res, next) => {
   const uuid = String(req.body?.uuid ?? '');
   if (!UUID.test(uuid)) return res.status(400).json({ message: "Identifiant d'opération (uuid) manquant ou invalide" });
@@ -147,6 +149,20 @@ router.post('/preparer', async (req, res, next) => {
       return res.status(409).json({ code: 'descente_requise', message: `D'abord : ${D.texteDescente(descente)}`, descente });
     }
 
+    // Demande du filiste : encore en attente, même référence
+    const demandeId = Number(req.body.demande_id) > 0 ? Number(req.body.demande_id) : null;
+    if (demandeId) {
+      const d = await Demandes.demandeEnAttente(connexion, demandeId);
+      if (!d || d.statut !== 'en_attente') {
+        await connexion.rollback();
+        return res.status(409).json({ message: "Cette demande n'est plus en attente (déjà prise, annulée ou refusée) : rafraîchissez la liste." });
+      }
+      if (String(d.reference).toUpperCase() !== demande.reference) {
+        await connexion.rollback();
+        return res.status(400).json({ message: `Cette demande porte sur ${d.reference}, pas sur ${demande.reference}.` });
+      }
+    }
+
     const disponible = await stockDisponible(connexion);
     const sortie = calculerSortie(disponible, demande.reference, demande.quantite);
     if (sortie.erreur) {
@@ -172,6 +188,7 @@ router.post('/preparer', async (req, res, next) => {
         [p.insertId, ++ordre, ligne.id, ligne.reception_id, ligne.lot, ligne.date_reception.replace('T', ' '), ligne.emplacement, quantite]
       );
     }
+    if (demandeId) await Demandes.prendreDemande(connexion, demandeId, p.insertId, req.utilisateur.id);
     await connexion.commit();
     res.status(201).json(pourTelephone(await chargerPreparation(db, p.insertId)));
   } catch (err) {

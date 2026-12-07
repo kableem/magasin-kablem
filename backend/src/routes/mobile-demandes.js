@@ -1,0 +1,205 @@
+// Demandes de matériel de la production (migrations 048 et 049, décision du 2026-12-03).
+// Le filiste (mobile seulement) demande une référence et une quantité (comme une sortie : 1, 2… colis), pour une
+// destination. Le magasinier les voit dans Export : « Préparer » lance la sortie de cette quantité (POST
+// /api/mobile/export/preparer avec demande_id, FIFO, scans habituels) ; la sortie terminée, la demande est servie
+// (« sortie par » son matricule). Sortie annulée : la demande revient « en attente ». Il peut aussi la refuser (motif).
+//
+//   Filiste :
+//     GET  /references?q=       références du catalogue Articles, pour aider la saisie (jamais le stock)
+//     POST /                    { uuid, reference, quantite, destination, urgente? }
+//     GET  /miennes             ses demandes (les 30 dernières)
+//     POST /:id/annuler         une demande encore en attente
+//   Magasin (administrateur, chef de magasin, magasinier) :
+//     GET  /                    demandes en attente et en préparation, les plus anciennes d'abord (avec le disponible)
+//     GET  /historique          demandes traitées des 7 derniers jours (web)
+//     GET  /nombre              demandes en attente : nombre et liste légère (badge, notifications web et mobile)
+//     POST /:id/refuser         { motif }
+const express = require('express');
+const db = require('../db');
+const { exigerRole, ROLES_MAGASIN } = require('../middleware/auth');
+const { lignesEnStock } = require('./stock');
+const { retirerReserves } = require('../reservations');
+// Destinations du filiste : les lignes de production seulement (pas CET ni MCW)
+const DESTINATIONS_FILISTE = ['P1', 'P2', 'P3'];
+
+const router = express.Router();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const refus = (res, status, message) => res.status(status).json({ message });
+const filiste = exigerRole('filiste');
+const magasin = exigerRole(...ROLES_MAGASIN);
+
+// urgente (migration 050) : demande urgente du filiste, en premier pour le magasin
+const ORDRE_A_SERVIR = 'd.urgente DESC, d.date_demande, d.id';
+const SELECT = `SELECT d.id, d.reference, d.quantite, d.destination, d.urgente = 1 AS urgente, d.statut, d.motif_refus, d.colis, d.export_id,
+         DATE_FORMAT(d.date_demande, '%Y-%m-%dT%H:%i:%s') AS date_demande,
+         DATE_FORMAT(d.date_prise, '%Y-%m-%dT%H:%i:%s') AS date_prise,
+         DATE_FORMAT(d.date_fin, '%Y-%m-%dT%H:%i:%s') AS date_fin,
+         f.matricule AS demandeur_matricule,
+         m.matricule AS magasinier_matricule, d.preparation_id
+  FROM demandes_materiel d
+  LEFT JOIN utilisateurs f ON f.id = d.demandeur_id
+  LEFT JOIN utilisateurs m ON m.id = d.magasinier_id`;
+
+// L'état d'une demande suit sa sortie : sortie terminée → servie ; sortie annulée (ou expirée) → de nouveau en attente
+async function synchroniser(connexion = db) {
+  await connexion.query(
+    `UPDATE demandes_materiel d JOIN preparations_export p ON p.id = d.preparation_id
+     SET d.statut = 'servie', d.date_fin = COALESCE(p.date_fin, NOW()), d.export_id = p.export_id, d.colis = p.quantite
+     WHERE d.statut = 'en_preparation' AND p.statut = 'terminee'`
+  );
+  await connexion.query(
+    `UPDATE demandes_materiel d JOIN preparations_export p ON p.id = d.preparation_id
+     SET d.statut = 'en_attente', d.preparation_id = NULL, d.magasinier_id = NULL, d.date_prise = NULL
+     WHERE d.statut = 'en_preparation' AND p.statut = 'annulee'`
+  );
+}
+
+// Stock disponible pour une sortie (moins ce que les sorties en préparation réservent), par référence
+async function disponibleParReference(connexion = db) {
+  const lignes = await retirerReserves(connexion, (await lignesEnStock(connexion)).filter((l) => !l.palette_descendue && l.emplacement));
+  const parRef = new Map();
+  for (const l of lignes) {
+    const ref = String(l.reference).toUpperCase();
+    const r = parRef.get(ref) ?? { reference: ref, type: l.type, disponible: 0 };
+    r.disponible += Number(l.quantite);
+    parRef.set(ref, r);
+  }
+  return parRef;
+}
+
+// ---------- Filiste ----------
+
+// GET /references?q= : références du catalogue Articles qui contiennent le texte tapé (10 au plus), pour aider la
+// saisie. Le filiste ne voit jamais le stock (ni quantité, ni emplacement).
+router.get('/references', filiste, async (req, res, next) => {
+  try {
+    const q = String(req.query.q ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!q) return res.json([]);
+    const [lignes] = await db.query(
+      'SELECT reference, famille FROM articles_mp WHERE reference LIKE ? ORDER BY reference LIKE ? DESC, reference LIMIT 10',
+      [`%${q}%`, `${q}%`]
+    );
+    res.json(lignes.map((l) => ({ reference: String(l.reference).toUpperCase(), famille: l.famille })));
+  } catch (err) { next(err); }
+});
+
+// POST / : nouvelle demande (référence, quantité, destination)
+router.post('/', filiste, async (req, res, next) => {
+  try {
+    const uuid = String(req.body?.uuid ?? '');
+    if (!UUID.test(uuid)) return refus(res, 400, "Identifiant de la demande (uuid) manquant ou invalide");
+    const reference = String(req.body?.reference ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+    const quantite = Number(req.body?.quantite);
+    const destination = String(req.body?.destination ?? '').trim().toUpperCase();
+    const urgente = req.body?.urgente === true || req.body?.urgente === 1 || req.body?.urgente === '1';
+    if (!reference) return refus(res, 400, 'Indiquez la référence demandée.');
+    if (!Number.isInteger(quantite) || quantite <= 0) return refus(res, 400, 'Indiquez la quantité (un nombre entier, ex. 1 ou 2).');
+    if (!DESTINATIONS_FILISTE.includes(destination)) return refus(res, 400, `Choisissez la destination : ${DESTINATIONS_FILISTE.join(', ')}.`);
+    const [[deja]] = await db.query(`${SELECT} WHERE d.uuid = ?`, [uuid]);
+    if (deja) return res.json({ demande: deja, message: 'Demande déjà envoyée.' });
+    // une référence absente du catalogue Articles est acceptée aussi : le magasin voit la demande
+    if (reference.length > 50) return refus(res, 400, 'La référence ne doit pas dépasser 50 caractères.');
+    const [r] = await db.query(
+      'INSERT INTO demandes_materiel (uuid, reference, quantite, destination, urgente, demandeur_id) VALUES (?, ?, ?, ?, ?, ?)',
+      [uuid, reference, quantite, destination, urgente ? 1 : 0, req.utilisateur.id]
+    );
+    const [[demande]] = await db.query(`${SELECT} WHERE d.id = ?`, [r.insertId]);
+    res.status(201).json({ demande, message: `${urgente ? 'Demande URGENTE envoyée' : 'Demande envoyée'} au magasin : ${quantite} × ${reference} pour ${destination}.` });
+  } catch (err) { next(err); }
+});
+
+// GET /miennes : les demandes du filiste
+router.get('/miennes', filiste, async (req, res, next) => {
+  try {
+    await synchroniser();
+    const [lignes] = await db.query(`${SELECT} WHERE d.demandeur_id = ? ORDER BY d.id DESC LIMIT 30`, [req.utilisateur.id]);
+    res.json(lignes);
+  } catch (err) { next(err); }
+});
+
+// POST /:id/annuler : seulement une demande encore en attente (pas encore prise par le magasin)
+router.post('/:id/annuler', filiste, async (req, res, next) => {
+  try {
+    await synchroniser();
+    const [r] = await db.query(
+      "UPDATE demandes_materiel SET statut = 'annulee', date_fin = NOW() WHERE id = ? AND demandeur_id = ? AND statut = 'en_attente'",
+      [Number(req.params.id), req.utilisateur.id]
+    );
+    if (!r.affectedRows) return refus(res, 409, 'Cette demande est déjà prise par le magasin : elle ne peut plus être annulée.');
+    res.json({ message: 'Demande annulée.' });
+  } catch (err) { next(err); }
+});
+
+// ---------- Magasin ----------
+
+// GET / : demandes à servir (en attente, puis en préparation), avec les colis proposés
+router.get('/', magasin, async (req, res, next) => {
+  try {
+    await synchroniser();
+    const [lignes] = await db.query(
+      `${SELECT} WHERE d.statut IN ('en_attente', 'en_preparation') ORDER BY ${ORDRE_A_SERVIR}`
+    );
+    const stock = await disponibleParReference();
+    res.json(lignes.map((d) => ({ ...d, disponible: stock.get(String(d.reference).toUpperCase())?.disponible ?? 0 })));
+  } catch (err) { next(err); }
+});
+
+// GET /historique : demandes traitées des 7 derniers jours (servies, refusées, annulées), les plus récentes d'abord (web)
+router.get('/historique', magasin, async (req, res, next) => {
+  try {
+    await synchroniser();
+    const [lignes] = await db.query(
+      `${SELECT} WHERE d.statut IN ('servie', 'refusee', 'annulee') AND d.date_demande >= NOW() - INTERVAL 7 DAY ORDER BY d.date_demande DESC, d.id DESC LIMIT 200`
+    );
+    res.json(lignes);
+  } catch (err) { next(err); }
+});
+
+// GET /nombre : demandes en attente (badge du menu)
+router.get('/nombre', magasin, async (req, res, next) => {
+  try {
+    await synchroniser();
+    // les demandes en attente (légères) : le web et le mobile du magasin préviennent à chaque nouvelle demande
+    const [demandes] = await db.query(`${SELECT} WHERE d.statut = 'en_attente' ORDER BY ${ORDRE_A_SERVIR}`);
+    res.json({
+      en_attente: demandes.length,
+      demandes: demandes.map((d) => ({ id: d.id, reference: d.reference, quantite: d.quantite, destination: d.destination, urgente: !!d.urgente, demandeur_matricule: d.demandeur_matricule, date_demande: d.date_demande })),
+    });
+  } catch (err) { next(err); }
+});
+
+// POST /:id/refuser { motif }
+router.post('/:id/refuser', magasin, async (req, res, next) => {
+  try {
+    const motif = String(req.body?.motif ?? '').trim().slice(0, 255);
+    if (!motif) return refus(res, 400, 'Indiquez le motif du refus (ex. stock insuffisant).');
+    await synchroniser();
+    const [r] = await db.query(
+      "UPDATE demandes_materiel SET statut = 'refusee', motif_refus = ?, magasinier_id = ?, date_fin = NOW() WHERE id = ? AND statut = 'en_attente'",
+      [motif, req.utilisateur.id, Number(req.params.id)]
+    );
+    if (!r.affectedRows) return refus(res, 409, "Cette demande n'est plus en attente : rafraîchissez la liste.");
+    res.json({ message: 'Demande refusée : le filiste voit le motif.' });
+  } catch (err) { next(err); }
+});
+
+// Préparation d'une sortie pour une demande (appelé par POST /api/mobile/export/preparer, dans sa transaction) :
+// la demande doit être en attente ; elle passe « en préparation », liée à la sortie.
+async function prendreDemande(connexion, demandeId, preparationId, utilisateurId) {
+  const [r] = await connexion.query(
+    "UPDATE demandes_materiel SET statut = 'en_preparation', preparation_id = ?, magasinier_id = ?, date_prise = NOW() WHERE id = ? AND statut = 'en_attente'",
+    [preparationId, utilisateurId, demandeId]
+  );
+  return r.affectedRows > 0;
+}
+
+async function demandeEnAttente(connexion, demandeId) {
+  await synchroniser(connexion);
+  const [[d]] = await connexion.query("SELECT id, reference, destination, statut FROM demandes_materiel WHERE id = ? FOR UPDATE", [demandeId]);
+  return d ?? null;
+}
+
+module.exports = router;
+module.exports.synchroniser = synchroniser;
+module.exports.prendreDemande = prendreDemande;
+module.exports.demandeEnAttente = demandeEnAttente;

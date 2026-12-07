@@ -16,7 +16,7 @@ const { COULEURS, TITRES, ALERTES } = outils;
 const router = express.Router();
 
 const CONTROLES = { reception: 'Réception', rangement: 'Rangement', export: 'Export', ranger: 'Ranger le magasin', correction: 'Correction (réception)' };
-const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier' };
+const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste' };
 const COULEUR_PDF = { vert: '#138a4b', orange: '#d97a00', rouge: '#d42020' };
 
 function filtres(q) {

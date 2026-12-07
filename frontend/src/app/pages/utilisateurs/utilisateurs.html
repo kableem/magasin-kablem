@@ -1,7 +1,7 @@
 <div class="page-entete">
   <div>
     <h1>Utilisateurs</h1>
-    <p>Créez les comptes (administrateurs, chefs de magasin, magasiniers) et gérez leurs accès.</p>
+    <p>Créez les comptes (administrateurs, chefs de magasin, magasiniers, filistes) et gérez leurs accès. Le filiste utilise seulement le mobile : il demande du matériel au magasin.</p>
   </div>
   <button type="button" class="btn btn-principal" (click)="ouvrirAjout()">
     <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" /></svg>
@@ -14,6 +14,7 @@
   <div class="stat stat-rouge"><span>Administrateurs</span><strong>{{ stats().admins }}</strong></div>
   <div class="stat stat-orange"><span>Chefs de magasin</span><strong>{{ stats().chefs }}</strong></div>
   <div class="stat stat-bleu"><span>Magasiniers</span><strong>{{ stats().magasiniers }}</strong></div>
+  <div class="stat stat-vert"><span>Filistes</span><strong>{{ stats().filistes }}</strong></div>
   <div class="stat stat-gris"><span>Inactifs</span><strong>{{ stats().inactifs }}</strong></div>
 </div>
 

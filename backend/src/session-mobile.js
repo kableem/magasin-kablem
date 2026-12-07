@@ -40,8 +40,9 @@ async function ouvrir(utilisateurId) {
 }
 
 // La session du jeton est-elle toujours valable ? null si oui, sinon le message pour le téléphone.
-// Chaque appel du téléphone (scan, écran ouvert) compte comme une action.
-async function verifier(utilisateurId, session) {
+// Chaque appel du téléphone (scan, écran ouvert) compte comme une action ; pas la surveillance automatique des
+// demandes de la production (compte = false), sinon le téléphone ne se déconnecterait jamais après 30 minutes.
+async function verifier(utilisateurId, session, compte = true) {
   const [[u]] = await db.query(
     'SELECT session_mobile, TIMESTAMPDIFF(SECOND, session_mobile_vu, NOW()) AS depuis FROM utilisateurs WHERE id = ?',
     [utilisateurId]
@@ -52,7 +53,7 @@ async function verifier(utilisateurId, session) {
     await fermer(utilisateurId, session);
     return MESSAGE_INACTIF;
   }
-  if (depuis >= MAJ_SECONDES) {
+  if (compte && depuis >= MAJ_SECONDES) {
     await db.query('UPDATE utilisateurs SET session_mobile_vu = NOW() WHERE id = ? AND session_mobile = ?', [utilisateurId, session]);
   }
   return null;

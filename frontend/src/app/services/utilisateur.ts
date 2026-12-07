@@ -2,7 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
-export type Role = 'admin' | 'chef_magasin' | 'magasinier';
+// filiste (2026-12-03) : la production, sur le mobile seulement (demandes de matériel au magasin)
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste';
 
 export interface Utilisateur {
   id?: number;
@@ -21,6 +22,7 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   admin: 'Administrateur',
   chef_magasin: 'Chef de magasin',
   magasinier: 'Magasinier',
+  filiste: 'Filiste',
 };
 
 @Injectable({ providedIn: 'root' })

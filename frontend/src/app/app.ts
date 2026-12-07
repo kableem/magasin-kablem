@@ -4,6 +4,8 @@ import { filter } from 'rxjs';
 import { AuthService, peutGererMagasin } from './services/auth';
 import { LIBELLES_ROLES } from './services/utilisateur';
 import { ToastService } from './services/toast';
+import { DemandesNotificationsService } from './services/demandes-notifications';
+import { NotificationsDemandes } from './composants/notifications-demandes';
 
 interface LienMenu {
   chemin: string;
@@ -13,13 +15,14 @@ interface LienMenu {
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, NotificationsDemandes],
   templateUrl: './app.html',
   styleUrl: './app.css'
 })
 export class App {
   protected readonly auth = inject(AuthService);
   protected readonly toast = inject(ToastService);
+  protected readonly demandes = inject(DemandesNotificationsService); // demandes des filistes : badge Export, notifications
   private router = inject(Router);
 
   protected readonly libellesRoles = LIBELLES_ROLES;

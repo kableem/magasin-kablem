@@ -6,14 +6,33 @@
       </span>
       Export
     </h1>
-    <p>Sorties vers la production, en FIFO obligatoire. Les sorties se font sur l'application mobile (Export) : chaque emplacement et chaque ticket sont scannés. En cas de panne, le chef peut faire une sortie de secours depuis Gestion de stock, avec un motif. Sur le mobile, l'administrateur peut sortir un autre lot ou un autre emplacement que celui proposé : la sortie est notée « Hors FIFO ».</p>
+
   </div>
-  <a class="btn btn-principal" routerLink="/stock">
-    <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z" /></svg>
-    Sortie de secours
-  </a>
+
 </div>
 
+<!-- Deux vues : les demandes de la production d'abord, le détail des sorties sur un autre bouton -->
+<nav class="vues" role="tablist" aria-label="Vue de la page Export">
+  <button type="button" role="tab" [class.actif]="vue() === 'demandes'" [attr.aria-selected]="vue() === 'demandes'" (click)="vue.set('demandes')">
+    <svg viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z" /></svg>
+    Demandes de la production
+    @if (nbDemandes()) {
+      <span class="nb alerte">{{ nbDemandes() }}</span>
+    }
+  </button>
+  <button type="button" role="tab" [class.actif]="vue() === 'sorties'" [attr.aria-selected]="vue() === 'sorties'" (click)="vue.set('sorties')">
+    <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z" /></svg>
+    Détail des sorties
+    <span class="nb">{{ filtres().length }}</span>
+  </button>
+</nav>
+
+<!-- Demandes de matériel des filistes : à servir et traitées (date, heure, matricule) ; gardé ouvert (mise à jour) -->
+<div [hidden]="vue() !== 'demandes'">
+  <app-demandes-production (aServir)="nbDemandes.set($event)"></app-demandes-production>
+</div>
+
+@if (vue() === 'sorties') {
 <!-- Filtres -->
 <section class="carte barre">
   <span class="resultat">
@@ -124,3 +143,4 @@
     </table>
   </div>
 </section>
+}

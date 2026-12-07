@@ -5,6 +5,7 @@ import { addIcons } from 'ionicons';
 import { arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, sparklesOutline, flash } from 'ionicons/icons';
 import { AuthService } from '../../services/auth.service';
 import { ControlesService } from '../../services/controles.service';
+import { DemandesService } from '../../services/demandes.service';
 import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
 
 // Accueil après la connexion : Import (réception et rangement) ou Export (sortie vers la production)
@@ -46,10 +47,14 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
           <ion-icon class="fleche" name="chevron-forward"></ion-icon>
         </a>
         <a class="carte export k-apparait" routerLink="/export" style="animation-delay: 60ms">
-          <span class="bulle"><ion-icon name="arrow-up"></ion-icon></span>
+          <span class="bulle"><ion-icon name="arrow-up"></ion-icon>
+            @if (demandesProduction() > 0) {
+              <span class="badge-demandes" [attr.aria-label]="demandesProduction() + ' demandes de la production'">{{ demandesProduction() }}</span>
+            }
+          </span>
           <span class="texte">
             <strong>Export</strong>
-            <small>Sortie vers la production</small>
+            <small>{{ demandesProduction() > 0 ? demandesProduction() + ' demande' + (demandesProduction() > 1 ? 's' : '') + ' de la production à servir' : 'Sortie vers la production' }}</small>
             <span class="etapes"><i>FIFO imposé</i><i>Bon produit</i><i>Bon emplacement</i></span>
           </span>
           <ion-icon class="fleche" name="chevron-forward"></ion-icon>
@@ -98,7 +103,7 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
     .jour .attente { background: rgba(255, 210, 31, 0.22); border-color: rgba(255, 210, 31, 0.5); }
 
     .choix { position: relative; display: grid; gap: 14px; margin: -56px 16px 0; }
-    .carte { display: flex; align-items: center; gap: 16px; min-height: 128px; padding: 18px 16px 18px 18px; text-decoration: none; border-radius: 26px; box-shadow: var(--k-ombre-forte); transition: transform 0.12s; }
+    .carte { position: relative; display: flex; align-items: center; gap: 16px; min-height: 128px; padding: 18px 16px 18px 18px; text-decoration: none; border-radius: 26px; box-shadow: var(--k-ombre-forte); transition: transform 0.12s; }
     .carte:active { transform: scale(0.98); }
     .import { color: var(--k-nuit); background: var(--k-surface); border: 1px solid var(--k-bord); }
     .export { color: #fff; background: var(--k-degrade-rouge); }
@@ -122,6 +127,8 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
     .ranger .etapes i { color: var(--k-vert); background: var(--k-surface); }
     .fleche { flex: none; font-size: 26px; opacity: 0.55; }
     .hors-ligne { display: flex; align-items: center; gap: 8px; margin: 16px 18px 0; padding: 12px 14px; font-weight: 600; color: #7a4a00; background: var(--k-orange-clair); border-radius: 14px; }
+    .bulle { position: relative; }
+    .badge-demandes { position: absolute; top: -9px; right: -9px; display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 8px; font-size: 15px; font-weight: 900; color: var(--k-rouge); background: #fff; border: 3px solid var(--k-rouge); border-radius: 99px; box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.5); }
     .signature { margin: 26px 0 calc(18px + var(--ion-safe-area-bottom, 0px)); text-align: center; font-size: 13px; color: var(--k-gris); }
   `,
 })
@@ -130,6 +137,8 @@ export class MenuPage implements ViewWillEnter {
   readonly controles = inject(ControlesService);
   readonly roles = LIBELLES_ROLES;
   readonly mesControles = signal<ControleResume[]>([]);
+  private demandes = inject(DemandesService);
+  readonly demandesProduction = signal(0); // demandes de la production en attente (filistes)
   readonly enLigne = signal(navigator.onLine);
   readonly salutation = new Date().getHours() < 18 ? 'Bonjour' : 'Bonsoir';
 
@@ -150,6 +159,7 @@ export class MenuPage implements ViewWillEnter {
   async ionViewWillEnter(): Promise<void> {
     try {
       this.mesControles.set(await this.controles.mesControles());
+      this.demandesProduction.set((await this.demandes.nombre()).en_attente);
     } catch {
       // hors ligne : on garde les derniers chiffres
     }
