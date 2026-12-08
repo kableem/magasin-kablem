@@ -6,7 +6,8 @@
 //
 //   Filiste :
 //     GET  /references?q=       références du catalogue Articles, pour aider la saisie (jamais le stock)
-//     POST /                    { uuid, reference, quantite, destination, urgente? }
+//     POST /                    { uuid, destination, urgente?, lignes: [{ reference, quantite }] } (plusieurs articles)
+//     POST /groupe/:g/annuler   toute une demande (ses articles encore en attente)
 //     GET  /miennes             ses demandes (les 30 dernières)
 //     POST /:id/annuler         une demande encore en attente
 //   Magasin (administrateur, chef de magasin, magasinier) :
@@ -14,6 +15,7 @@
 //     GET  /historique          demandes traitées des 7 derniers jours (web)
 //     GET  /nombre              demandes en attente : nombre et liste légère (badge, notifications web et mobile)
 //     POST /:id/refuser         { motif }
+const crypto = require('crypto');
 const express = require('express');
 const db = require('../db');
 const { exigerRole, ROLES_MAGASIN } = require('../middleware/auth');
@@ -29,8 +31,9 @@ const filiste = exigerRole('filiste');
 const magasin = exigerRole(...ROLES_MAGASIN);
 
 // urgente (migration 050) : demande urgente du filiste, en premier pour le magasin
-const ORDRE_A_SERVIR = 'd.urgente DESC, d.date_demande, d.id';
-const SELECT = `SELECT d.id, d.reference, d.quantite, d.destination, d.urgente = 1 AS urgente, d.statut, d.motif_refus, d.colis, d.export_id,
+// les articles d'une même demande (groupe, migration 051) restent ensemble
+const ORDRE_A_SERVIR = 'd.urgente DESC, d.date_demande, groupe, d.id';
+const SELECT = `SELECT d.id, COALESCE(d.groupe, CONCAT('d', d.id)) AS groupe, d.reference, d.quantite, d.destination, d.urgente = 1 AS urgente, d.statut, d.motif_refus, d.colis, d.export_id,
          DATE_FORMAT(d.date_demande, '%Y-%m-%dT%H:%i:%s') AS date_demande,
          DATE_FORMAT(d.date_prise, '%Y-%m-%dT%H:%i:%s') AS date_prise,
          DATE_FORMAT(d.date_fin, '%Y-%m-%dT%H:%i:%s') AS date_fin,
@@ -83,41 +86,89 @@ router.get('/references', filiste, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST / : nouvelle demande (référence, quantité, destination)
+// POST / : nouvelle demande { uuid, destination, urgente?, lignes: [{ reference, quantite }] } — plusieurs articles
+// (migration 051) ; { reference, quantite } seuls valent une demande d'un article. Une même référence répétée est
+// additionnée. Chaque article est une ligne (le magasin le prépare ou le refuse à part), toutes dans le même groupe.
+const MAX_ARTICLES = 20;
 router.post('/', filiste, async (req, res, next) => {
+  const connexion = await db.getConnection();
   try {
     const uuid = String(req.body?.uuid ?? '');
     if (!UUID.test(uuid)) return refus(res, 400, "Identifiant de la demande (uuid) manquant ou invalide");
-    const reference = String(req.body?.reference ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
-    const quantite = Number(req.body?.quantite);
     const destination = String(req.body?.destination ?? '').trim().toUpperCase();
     const urgente = req.body?.urgente === true || req.body?.urgente === 1 || req.body?.urgente === '1';
-    if (!reference) return refus(res, 400, 'Indiquez la référence demandée.');
-    if (!Number.isInteger(quantite) || quantite <= 0) return refus(res, 400, 'Indiquez la quantité (un nombre entier, ex. 1 ou 2).');
+    const brutes = Array.isArray(req.body?.lignes) ? req.body.lignes : [{ reference: req.body?.reference, quantite: req.body?.quantite }];
+    if (!brutes.length) return refus(res, 400, 'Ajoutez au moins un article à la demande.');
+    const parRef = new Map();
+    for (const l of brutes) {
+      const reference = String(l?.reference ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+      const quantite = Number(l?.quantite);
+      if (!reference) return refus(res, 400, 'Indiquez la référence de chaque article.');
+      // une référence absente du catalogue Articles est acceptée aussi : le magasin voit la demande
+      if (reference.length > 50) return refus(res, 400, `La référence ${reference.slice(0, 20)}… ne doit pas dépasser 50 caractères.`);
+      if (!Number.isInteger(quantite) || quantite <= 0) return refus(res, 400, `Indiquez la quantité de ${reference} (un nombre entier, ex. 1 ou 2).`);
+      parRef.set(reference, (parRef.get(reference) ?? 0) + quantite);
+    }
+    if (parRef.size > MAX_ARTICLES) return refus(res, 400, `Une demande a au plus ${MAX_ARTICLES} articles : envoyez le reste dans une autre demande.`);
     if (!DESTINATIONS_FILISTE.includes(destination)) return refus(res, 400, `Choisissez la destination : ${DESTINATIONS_FILISTE.join(', ')}.`);
-    const [[deja]] = await db.query(`${SELECT} WHERE d.uuid = ?`, [uuid]);
-    if (deja) return res.json({ demande: deja, message: 'Demande déjà envoyée.' });
-    // une référence absente du catalogue Articles est acceptée aussi : le magasin voit la demande
-    if (reference.length > 50) return refus(res, 400, 'La référence ne doit pas dépasser 50 caractères.');
-    const [r] = await db.query(
-      'INSERT INTO demandes_materiel (uuid, reference, quantite, destination, urgente, demandeur_id) VALUES (?, ?, ?, ?, ?, ?)',
-      [uuid, reference, quantite, destination, urgente ? 1 : 0, req.utilisateur.id]
-    );
-    const [[demande]] = await db.query(`${SELECT} WHERE d.id = ?`, [r.insertId]);
-    res.status(201).json({ demande, message: `${urgente ? 'Demande URGENTE envoyée' : 'Demande envoyée'} au magasin : ${quantite} × ${reference} pour ${destination}.` });
-  } catch (err) { next(err); }
+    // même uuid renvoyé (coupure du Wi-Fi) : la même demande, pas de doublon
+    const [deja] = await db.query(`${SELECT} WHERE d.groupe = ? OR d.uuid = ? ORDER BY d.id`, [uuid, uuid]);
+    if (deja.length) return res.json({ demande: deja[0], demandes: deja, message: 'Demande déjà envoyée.' });
+    await connexion.beginTransaction();
+    const ids = [];
+    for (const [reference, quantite] of parRef) {
+      const [r] = await connexion.query(
+        'INSERT INTO demandes_materiel (uuid, groupe, reference, quantite, destination, urgente, demandeur_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [ids.length ? crypto.randomUUID() : uuid, uuid, reference, quantite, destination, urgente ? 1 : 0, req.utilisateur.id]
+      );
+      ids.push(r.insertId);
+    }
+    await connexion.commit();
+    const [demandes] = await db.query(`${SELECT} WHERE d.id IN (?) ORDER BY d.id`, [ids]);
+    const resume = [...parRef].map(([r, q]) => `${q} × ${r}`).join(', ');
+    res.status(201).json({
+      demande: demandes[0], demandes,
+      message: `${urgente ? 'Demande URGENTE envoyée' : 'Demande envoyée'} au magasin pour ${destination} : ${resume}.`,
+    });
+  } catch (err) {
+    await connexion.rollback().catch(() => {});
+    next(err);
+  } finally {
+    connexion.release();
+  }
 });
 
 // GET /miennes : les demandes du filiste
 router.get('/miennes', filiste, async (req, res, next) => {
   try {
     await synchroniser();
-    const [lignes] = await db.query(`${SELECT} WHERE d.demandeur_id = ? ORDER BY d.id DESC LIMIT 30`, [req.utilisateur.id]);
+    // les 30 dernières demandes (tous leurs articles), les plus récentes d'abord
+    const [lignes] = await db.query(
+      `${SELECT} WHERE d.demandeur_id = ? AND COALESCE(d.groupe, CONCAT('d', d.id)) IN (
+         SELECT g FROM (SELECT COALESCE(groupe, CONCAT('d', id)) AS g, MAX(id) AS m FROM demandes_materiel WHERE demandeur_id = ?
+                        GROUP BY g ORDER BY m DESC LIMIT 30) AS dernieres)
+       ORDER BY d.id DESC`,
+      [req.utilisateur.id, req.utilisateur.id]
+    );
     res.json(lignes);
   } catch (err) { next(err); }
 });
 
-// POST /:id/annuler : seulement une demande encore en attente (pas encore prise par le magasin)
+// POST /groupe/:groupe/annuler : toute la demande ; seuls les articles encore en attente sont annulés
+router.post('/groupe/:groupe/annuler', filiste, async (req, res, next) => {
+  try {
+    await synchroniser();
+    const g = String(req.params.groupe);
+    const [r] = await db.query(
+      "UPDATE demandes_materiel SET statut = 'annulee', date_fin = NOW() WHERE COALESCE(groupe, CONCAT('d', id)) = ? AND demandeur_id = ? AND statut = 'en_attente'",
+      [g, req.utilisateur.id]
+    );
+    if (!r.affectedRows) return refus(res, 409, 'Cette demande est déjà prise par le magasin : elle ne peut plus être annulée.');
+    res.json({ message: r.affectedRows > 1 ? `Demande annulée (${r.affectedRows} articles).` : 'Demande annulée.' });
+  } catch (err) { next(err); }
+});
+
+// POST /:id/annuler : un article encore en attente (pas encore pris par le magasin)
 router.post('/:id/annuler', filiste, async (req, res, next) => {
   try {
     await synchroniser();
@@ -163,7 +214,7 @@ router.get('/nombre', magasin, async (req, res, next) => {
     const [demandes] = await db.query(`${SELECT} WHERE d.statut = 'en_attente' ORDER BY ${ORDRE_A_SERVIR}`);
     res.json({
       en_attente: demandes.length,
-      demandes: demandes.map((d) => ({ id: d.id, reference: d.reference, quantite: d.quantite, destination: d.destination, urgente: !!d.urgente, demandeur_matricule: d.demandeur_matricule, date_demande: d.date_demande })),
+      demandes: demandes.map((d) => ({ id: d.id, groupe: d.groupe, reference: d.reference, quantite: d.quantite, destination: d.destination, urgente: !!d.urgente, demandeur_matricule: d.demandeur_matricule, date_demande: d.date_demande })),
     });
   } catch (err) { next(err); }
 });

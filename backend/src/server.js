@@ -84,6 +84,8 @@ app.use('/api/mobile/descente', verifierToken, exigerMagasin(), mobileDescenteRo
 app.use('/api/mobile/ranger', verifierToken, exigerMagasin(), mobileRangerRoutes);
 app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInventaireRoutes);
 app.use('/api/journal', verifierToken, exigerGestionnaire(), journalRoutes);
+// Identification : code fournisseur → code Kablem (tous les comptes du magasin)
+app.use('/api/identification', verifierToken, exigerMagasin(), require('./routes/identification'));
 // demandes de matériel : le filiste (ses demandes) et le magasin (les servir) ; rôles vérifiés route par route
 app.use('/api/mobile/demandes', verifierToken, require('./routes/mobile-demandes'));
 app.use('/api/mobile', verifierToken, exigerMagasin(), mobileRoutes);

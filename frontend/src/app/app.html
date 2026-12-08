@@ -68,6 +68,10 @@
             <span>{{ lienArticles.libelle }}</span>
           </a>
         }
+        <a [routerLink]="lienIdentification.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienIdentification.libelle">
+          <svg viewBox="0 0 24 24"><path [attr.d]="lienIdentification.icone" /></svg>
+          <span>{{ lienIdentification.libelle }}</span>
+        </a>
 
         @if (estAdmin()) {
           <span class="section">Administration</span>

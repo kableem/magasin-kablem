@@ -9,6 +9,7 @@ export interface DemandeLegere {
   quantite: number | null;
   destination: string;
   urgente?: boolean;
+  groupe?: string; // les articles d'une même demande
   demandeur_matricule: string | null;
   date_demande: string;
 }

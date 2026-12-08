@@ -12,13 +12,14 @@ import { DemandeLegere, DemandesAlerteService } from '../services/demandes-alert
   standalone: true,
   imports: [DatePipe, IonIcon],
   template: `
-    @if (service.nouvelles().length; as n) {
+    @if (service.nouvelles().length) {
       @if (aMontrer(); as d) {
         <div class="alerte" role="alert" aria-live="assertive">
           <span class="cloche"><ion-icon name="notifications"></ion-icon></span>
           <button type="button" class="texte" (click)="voir(d)">
-            <b>{{ urgentes() ? '⚡ URGENT · ' : '' }}{{ n > 1 ? n + ' nouvelles demandes' : 'Nouvelle demande' }} de la production</b>
-            <span class="quoi"><strong>{{ d.quantite ?? '?' }} × {{ d.reference }}</strong> → {{ d.destination }}</span>
+            <b>{{ urgentes() ? '⚡ URGENT · ' : '' }}{{ nbDemandes() > 1 ? nbDemandes() + ' nouvelles demandes' : 'Nouvelle demande' }} de la production</b>
+            <!-- tous les articles de la demande montrée -->
+            <span class="quoi"><strong>{{ articles(d) }}</strong> → {{ d.destination }}</span>
             <span class="qui">Matricule {{ d.demandeur_matricule ?? '—' }} · {{ d.date_demande | date: 'dd/MM/yyyy' }} · {{ d.date_demande | date: 'HH:mm' }}</span>
           </button>
           <button type="button" class="voir" (click)="voir(d)">Voir</button>
@@ -45,6 +46,10 @@ export class AlerteDemandesComponent {
   readonly service = inject(DemandesAlerteService);
   readonly urgentes = () => this.service.nouvelles().some((d) => d.urgente);
   // la demande montrée : une urgente d'abord, sinon la plus récente
+  // une demande = ses articles (même groupe)
+  readonly nbDemandes = () => new Set(this.service.nouvelles().map((d) => d.groupe ?? d.id)).size;
+  readonly articles = (d: DemandeLegere): string =>
+    this.service.nouvelles().filter((x) => (x.groupe ?? x.id) === (d.groupe ?? d.id)).map((x) => `${x.quantite ?? '?'} × ${x.reference}`).join(', ');
   readonly aMontrer = (): DemandeLegere | null => {
     const l = this.service.nouvelles();
     return l.find((d) => d.urgente) ?? l[l.length - 1] ?? null;

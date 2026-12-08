@@ -15,8 +15,14 @@ export class DemandesService {
     return firstValueFrom(this.http.get<ReferenceDemandable[]>(api('/mobile/demandes/references'), { params: { q } }));
   }
 
-  envoyer(d: { reference: string; quantite: number; destination: Destination; urgente?: boolean }): Promise<{ demande: DemandeMateriel; message: string }> {
-    return firstValueFrom(this.http.post<{ demande: DemandeMateriel; message: string }>(api('/mobile/demandes'), { uuid: nouvelUuid(), ...d }));
+  // une demande : plusieurs articles (référence et quantité), une destination, urgente ou non
+  envoyer(d: { lignes: { reference: string; quantite: number }[]; destination: Destination; urgente?: boolean }): Promise<{ demandes: DemandeMateriel[]; message: string }> {
+    return firstValueFrom(this.http.post<{ demandes: DemandeMateriel[]; message: string }>(api('/mobile/demandes'), { uuid: nouvelUuid(), ...d }));
+  }
+
+  // toute une demande (ses articles encore en attente)
+  annulerDemande(groupe: string): Promise<{ message: string }> {
+    return firstValueFrom(this.http.post<{ message: string }>(api(`/mobile/demandes/groupe/${encodeURIComponent(groupe)}/annuler`), {}));
   }
 
   miennes(): Promise<DemandeMateriel[]> {

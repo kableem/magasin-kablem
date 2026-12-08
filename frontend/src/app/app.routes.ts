@@ -11,6 +11,7 @@ import { inject } from '@angular/core';
 import { AuthService } from './services/auth';
 import { TableauDeBordPage } from './pages/tableau-de-bord/tableau-de-bord';
 import { Journal } from './pages/journal/journal';
+import { Identification } from './pages/identification/identification';
 import { adminGuard, authGuard, gestionnaireGuard, inviteGuard, pageAccueil } from './guards/auth-guard';
 
 export const routes: Routes = [
@@ -35,6 +36,8 @@ export const routes: Routes = [
   // Plan du magasin (blocs A à H, numéros des étiquettes) ; l'ancienne page d'essai renvoie ici
   { path: 'emplacements', component: EmplacementTest, canActivate: [authGuard], title: 'Emplacements · Magasin Kablem' },
   { path: 'emplacement-test', redirectTo: 'emplacements' },
+  // code fournisseur → code Kablem (comptes du magasin)
+  { path: 'identification', component: Identification, canActivate: [authGuard], title: 'Identification · Magasin Kablem' },
   {
     path: 'utilisateurs',
     component: Utilisateurs,

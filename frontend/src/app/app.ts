@@ -81,6 +81,13 @@ export class App {
     icone: 'M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-2 6H6v-2h12v2zm-4 4H6v-2h8v2z',
   };
 
+  // code fournisseur → code Kablem (tous les comptes du magasin), après Articles
+  protected readonly lienIdentification: LienMenu = {
+    chemin: '/identification',
+    libelle: 'Identification',
+    icone: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  };
+
   protected readonly liensAdmin: LienMenu[] = [
     {
       chemin: '/utilisateurs',

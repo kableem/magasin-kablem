@@ -48,49 +48,57 @@ import {
               <h2>Demandes de la production <span class="nb-dp">{{ demandesEnAttente() }}</span></h2>
               <button type="button" class="rafraichir-dp" (click)="chargerDemandes()" aria-label="Actualiser"><ion-icon name="refresh-outline"></ion-icon></button>
             </div>
-            @for (d of demandes(); track d.id) {
-              <article class="dp k-apparait" [attr.data-statut]="d.statut" [class.urgente]="!!d.urgente" [class.choisie]="demandeChoisie()?.id === d.id">
-                @if (d.urgente) {
+            <!-- une carte par demande (destination, date, heure, matricule), ses articles dedans : chacun se prépare ou se refuse -->
+            @for (g of groupesDemandes(); track g.groupe) {
+              <article class="dp k-apparait" [attr.data-statut]="g.statut" [class.urgente]="g.urgente">
+                @if (g.urgente) {
                   <span class="dp-urgent"><ion-icon name="flash"></ion-icon> URGENT</span>
                 }
                 <div class="dp-l1">
-                  <b class="mono">{{ d.reference }}</b>
-                  <span class="dp-dest"><ion-icon name="flag-outline"></ion-icon>{{ d.destination }}</span>
+                  <b>Demande{{ g.lignes.length > 1 ? ' · ' + g.lignes.length + ' articles' : '' }}</b>
+                  <span class="dp-dest"><ion-icon name="flag-outline"></ion-icon>{{ g.destination }}</span>
                 </div>
-                <p class="dp-l2"><strong>Quantité : {{ d.quantite ?? '—' }}</strong> · en stock : {{ d.disponible ?? 0 }}</p>
                 <!-- date, heure et matricule de la demande, chacun dans sa case -->
                 <div class="dp-cases">
-                  <span class="dp-case"><small>Date</small><b>{{ d.date_demande | date: 'dd/MM/yyyy' }}</b></span>
-                  <span class="dp-case heure"><small>Heure</small><b>{{ d.date_demande | date: 'HH:mm' }}</b></span>
-                  <span class="dp-case"><small>Matricule</small><b class="mono">{{ d.demandeur_matricule ?? '—' }}</b></span>
+                  <span class="dp-case"><small>Date</small><b>{{ g.date_demande | date: 'dd/MM/yyyy' }}</b></span>
+                  <span class="dp-case heure"><small>Heure</small><b>{{ g.date_demande | date: 'HH:mm' }}</b></span>
+                  <span class="dp-case"><small>Matricule</small><b class="mono">{{ g.matricule ?? '—' }}</b></span>
                 </div>
-                @if (d.statut === 'en_preparation') {
-                  <p class="dp-info">En préparation</p>
-                } @else {
-                  @if (!d.disponible || (d.quantite ?? 0) > d.disponible) {
-                    <p class="dp-prop manque">{{ !d.disponible ? 'Pas en stock' : 'Stock insuffisant : ' + d.disponible + ' en stock' }}</p>
-                  }
-                  @if (refus() === d.id) {
-                    <div class="dp-refus">
-                      <div class="motifs">
-                        @for (m of motifs; track m) {
-                          <button type="button" [class.actif]="motifRefus === m" (click)="motifRefus = m">{{ m }}</button>
-                        }
-                      </div>
-                      <input name="motif-refus" placeholder="Motif du refus" maxlength="255" [(ngModel)]="motifRefus" [ngModelOptions]="{ standalone: true }" />
-                      <div class="dp-actions">
-                        <button type="button" class="secondaire" (click)="refus.set(null)">Retour</button>
-                        <button type="button" class="refuser" [disabled]="!motifRefus.trim() || envoi()" (click)="refuser(d)">Refuser la demande</button>
-                      </div>
+                @for (d of g.lignes; track d.id) {
+                  <div class="dp-article" [attr.data-statut]="d.statut" [class.choisie]="demandeChoisie()?.id === d.id">
+                    <div class="dp-a1">
+                      <b class="mono">{{ d.reference }}</b>
+                      <span><strong>Quantité : {{ d.quantite ?? '—' }}</strong> · en stock : {{ d.disponible ?? 0 }}</span>
                     </div>
-                  } @else {
-                    <div class="dp-actions">
-                      <button type="button" class="secondaire" (click)="ouvrirRefus(d)">Refuser</button>
-                      <button type="button" class="preparer" [disabled]="envoi() || !d.disponible" (click)="servir(d)">
-                        <ion-icon name="play-outline"></ion-icon> Préparer
-                      </button>
-                    </div>
-                  }
+                    @if (d.statut === 'en_preparation') {
+                      <p class="dp-info">En préparation</p>
+                    } @else {
+                      @if (!d.disponible || (d.quantite ?? 0) > d.disponible) {
+                        <p class="dp-prop manque">{{ !d.disponible ? 'Pas en stock' : 'Stock insuffisant : ' + d.disponible + ' en stock' }}</p>
+                      }
+                      @if (refus() === d.id) {
+                        <div class="dp-refus">
+                          <div class="motifs">
+                            @for (m of motifs; track m) {
+                              <button type="button" [class.actif]="motifRefus === m" (click)="motifRefus = m">{{ m }}</button>
+                            }
+                          </div>
+                          <input name="motif-refus" placeholder="Motif du refus" maxlength="255" [(ngModel)]="motifRefus" [ngModelOptions]="{ standalone: true }" />
+                          <div class="dp-actions">
+                            <button type="button" class="secondaire" (click)="refus.set(null)">Retour</button>
+                            <button type="button" class="refuser" [disabled]="!motifRefus.trim() || envoi()" (click)="refuser(d)">Refuser {{ d.reference }}</button>
+                          </div>
+                        </div>
+                      } @else {
+                        <div class="dp-actions">
+                          <button type="button" class="secondaire" (click)="ouvrirRefus(d)">Refuser</button>
+                          <button type="button" class="preparer" [disabled]="envoi() || !d.disponible" (click)="servir(d)">
+                            <ion-icon name="play-outline"></ion-icon> Préparer
+                          </button>
+                        </div>
+                      }
+                    }
+                  </div>
                 }
               </article>
             }
@@ -297,6 +305,13 @@ import {
     .dp.urgente::before { width: 8px; background: #e02222; }
     .dp-urgent { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 6px; padding: 3px 10px; font-size: 12px; font-weight: 900; letter-spacing: 0.05em; color: #fff; background: #e02222; border-radius: 99px; animation: clignote 1.4s ease-in-out infinite; }
     @keyframes clignote { 50% { opacity: 0.65; } }
+    .dp-article { margin-top: 8px; padding: 10px 10px 10px 12px; background: var(--k-fond); border: 1px solid var(--k-bord); border-radius: 14px; }
+    .dp-article.choisie { border-color: var(--k-marine); box-shadow: 0 0 0 3px rgba(26, 59, 140, 0.18); }
+    .dp-article[data-statut='en_preparation'] { opacity: 0.75; }
+    .dp-a1 { display: flex; flex-direction: column; gap: 2px; }
+    .dp-a1 b { font-size: 17px; color: var(--k-nuit); overflow-wrap: anywhere; }
+    .dp-a1 span { font-size: 14px; color: var(--k-texte); }
+    .dp-a1 strong { color: var(--k-nuit); }
     .dp.choisie { border-color: var(--k-marine); box-shadow: 0 0 0 3px rgba(26, 59, 140, 0.18); }
     .dp-l1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .dp-l1 b { font-size: 18px; color: var(--k-nuit); overflow-wrap: anywhere; }
@@ -429,7 +444,18 @@ export class ExportPage implements OnInit {
   // Demandes de la production (filistes, migration 048)
   private demandesService = inject(DemandesService);
   readonly demandes = signal<DemandeMateriel[]>([]);
-  readonly demandesEnAttente = computed(() => this.demandes().filter((d) => d.statut === 'en_attente').length);
+  // une carte par demande (ses articles ensemble), dans l'ordre du serveur : urgentes d'abord, puis la plus ancienne
+  readonly groupesDemandes = computed(() => {
+    const map = new Map<string, DemandeMateriel[]>();
+    for (const d of this.demandes()) map.set(d.groupe, [...(map.get(d.groupe) ?? []), d]);
+    return [...map.entries()].map(([groupe, lignes]) => ({
+      groupe, lignes, destination: lignes[0].destination, urgente: lignes.some((l) => !!l.urgente),
+      date_demande: lignes[0].date_demande, matricule: lignes[0].demandeur_matricule,
+      statut: lignes.some((l) => l.statut === 'en_attente') ? 'en_attente' : 'en_preparation',
+    }));
+  });
+  // demandes (pas articles) qui attendent encore
+  readonly demandesEnAttente = computed(() => this.groupesDemandes().filter((g) => g.statut === 'en_attente').length);
   readonly demandeChoisie = signal<DemandeMateriel | null>(null);
   readonly refus = signal<number | null>(null);
   readonly motifs = ['Stock insuffisant', 'Référence pas en stock', 'Demande en double'];

@@ -32,6 +32,7 @@ export interface DemandeMateriel {
   quantite: number | null; // quantité demandée (comme une sortie : 1, 2… colis)
   destination: string;
   urgente?: boolean | number; // demande urgente (migration 050) : en premier pour le magasin
+  groupe: string; // les articles d'une même demande (migration 051)
   statut: StatutDemande;
   motif_refus: string | null;
   colis: number | null;

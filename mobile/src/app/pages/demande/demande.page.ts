@@ -7,7 +7,7 @@ import { addIcons } from 'ionicons';
 import {
   logOutOutline, searchOutline, closeCircle, flagOutline, sendOutline, refreshOutline, timeOutline, cubeOutline, checkmarkCircle,
   closeCircleOutline, alertCircle, chatbubbleOutline, hourglassOutline, ellipsisHorizontalCircleOutline, add, remove,
-  createOutline, qrCodeOutline, flash,
+  createOutline, qrCodeOutline, flash, addCircle,
 } from 'ionicons/icons';
 import { Lecture, ScannerComponent } from '../../composants/scanner.component';
 import { AuthService } from '../../services/auth.service';
@@ -106,6 +106,27 @@ const lireDestination = (): Destination | null => {
           <button type="button" (click)="quantite.set(quantite() + 1)" aria-label="Plus"><ion-icon name="add"></ion-icon></button>
         </div>
 
+        <!-- plusieurs articles dans une demande : on ajoute, puis on envoie tout ensemble -->
+        <button type="button" class="ajouter" [disabled]="reference.trim().length < 2" (click)="ajouter()">
+          <ion-icon name="add-circle"></ion-icon> Ajouter à la demande
+        </button>
+        @if (panier().length) {
+          <div class="panier k-apparait">
+            <span class="panier-titre">Articles de la demande <b>{{ panier().length }}</b></span>
+            @for (a of panier(); track a.reference) {
+              <div class="article">
+                <b class="mono">{{ a.reference }}</b>
+                <span class="article-qte">
+                  <button type="button" [disabled]="a.quantite <= 1" (click)="changerQuantite(a.reference, -1)" aria-label="Moins"><ion-icon name="remove"></ion-icon></button>
+                  <output>{{ a.quantite }}</output>
+                  <button type="button" (click)="changerQuantite(a.reference, 1)" aria-label="Plus"><ion-icon name="add"></ion-icon></button>
+                </span>
+                <button type="button" class="retirer" (click)="retirerArticle(a.reference)" aria-label="Retirer cet article"><ion-icon name="close-circle"></ion-icon></button>
+              </div>
+            }
+          </div>
+        }
+
         <label class="k-libelle">Destination</label>
         <div class="destinations" role="radiogroup" aria-label="Destination">
           @for (d of destinations; track d) {
@@ -133,7 +154,7 @@ const lireDestination = (): Destination | null => {
           @if (envoi()) {
             <ion-spinner name="dots"></ion-spinner>
           } @else {
-            <ion-icon name="send-outline"></ion-icon> Envoyer la demande
+            <ion-icon name="send-outline"></ion-icon> Envoyer la demande{{ nbArticles() > 1 ? ' (' + nbArticles() + ' articles)' : '' }}
           }
         </button>
       </form>
@@ -148,32 +169,38 @@ const lireDestination = (): Destination | null => {
         @if (enCours() > 0) {
           <p class="resume">{{ enCours() }} demande{{ enCours() > 1 ? 's' : '' }} en cours au magasin</p>
         }
-        @for (d of demandes(); track d.id) {
-          <article class="demande k-apparait" [attr.data-statut]="d.statut">
+        @for (g of groupes(); track g.groupe) {
+          <article class="demande k-apparait" [attr.data-statut]="g.statut">
             <div class="ligne1">
-              <b class="mono">{{ d.reference }}@if (d.urgente) { <span class="badge-urgent">URGENT</span> }</b>
-              <span class="statut"><ion-icon [name]="icone(d)"></ion-icon>{{ libelles[d.statut] }}</span>
+              <b>Demande · {{ g.destination }}@if (g.urgente) { <span class="badge-urgent">URGENT</span> }</b>
+              <span class="statut"><ion-icon [name]="icone(g.statut)"></ion-icon>{{ g.lignes.length > 1 ? g.lignes.length + ' articles' : libelles[g.statut] }}</span>
             </div>
-            <p class="ligne2"><strong>Quantité : {{ d.quantite ?? '—' }}</strong> · {{ d.destination }}</p>
             <div class="cases">
-              <span class="case"><small>Date</small><b>{{ d.date_demande | date: 'dd/MM/yyyy' }}</b></span>
-              <span class="case heure"><small>Heure</small><b>{{ d.date_demande | date: 'HH:mm' }}</b></span>
-              <span class="case"><small>Matricule</small><b class="mono">{{ d.demandeur_matricule ?? '—' }}</b></span>
+              <span class="case"><small>Date</small><b>{{ g.date_demande | date: 'dd/MM/yyyy' }}</b></span>
+              <span class="case heure"><small>Heure</small><b>{{ g.date_demande | date: 'HH:mm' }}</b></span>
+              <span class="case"><small>Matricule</small><b class="mono">{{ g.matricule ?? '—' }}</b></span>
             </div>
-            @switch (d.statut) {
-              @case ('en_preparation') { <p class="info">Le magasin prépare votre demande.</p> }
-              @case ('servie') { <p class="info">Sortie par {{ d.magasinier_matricule ?? '—' }}{{ d.colis ? ' : ' + d.colis + ' sorti' + (d.colis > 1 ? 's' : '') : '' }}{{ d.date_fin ? ' le ' + (d.date_fin | date: 'dd/MM à HH:mm') : '' }}.</p> }
-              @case ('refusee') { <p class="info motif">Refusée : {{ d.motif_refus }}</p> }
-            }
-            @if (d.statut === 'en_attente') {
-              @if (annulation() === d.id) {
+            <ul class="articles">
+              @for (d of g.lignes; track d.id) {
+                <li [attr.data-statut]="d.statut">
+                  <span class="a-ref"><b class="mono">{{ d.reference }}</b><small>Quantité : {{ d.quantite ?? '—' }}</small></span>
+                  <span class="a-etat">{{ libelles[d.statut] }}</span>
+                  @switch (d.statut) {
+                    @case ('servie') { <small class="a-info">Sortie par {{ d.magasinier_matricule ?? '—' }}{{ d.date_fin ? ' le ' + (d.date_fin | date: 'dd/MM à HH:mm') : '' }}</small> }
+                    @case ('refusee') { <small class="a-info motif">Refusée : {{ d.motif_refus }}</small> }
+                  }
+                </li>
+              }
+            </ul>
+            @if (g.enAttente) {
+              @if (annulation() === g.groupe) {
                 <div class="confirmer">
-                  <span>Annuler cette demande ?</span>
+                  <span>Annuler cette demande ?{{ g.lignes.length > 1 ? ' (les articles pas encore pris par le magasin)' : '' }}</span>
                   <button type="button" class="non" (click)="annulation.set(null)">Non</button>
-                  <button type="button" class="oui" (click)="annuler(d)">Oui, annuler</button>
+                  <button type="button" class="oui" (click)="annuler(g.groupe)">Oui, annuler</button>
                 </div>
               } @else {
-                <button type="button" class="annuler" (click)="annulation.set(d.id)">Annuler la demande</button>
+                <button type="button" class="annuler" (click)="annulation.set(g.groupe)">Annuler la demande</button>
               }
             }
           </article>
@@ -228,6 +255,31 @@ const lireDestination = (): Destination | null => {
     .destinations button.actif { color: #fff; background: var(--k-marine); border-color: var(--k-marine); }
     .destinations button.actif ion-icon { color: #fff; }
     .champ-com { width: 100%; min-height: 50px; padding: 0 14px; font: inherit; font-size: 15px; background: var(--k-fond); border: 2px solid var(--k-bord); border-radius: 16px; }
+    .ajouter { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; margin-top: 12px; font: inherit; font-size: 16px; font-weight: 900; color: var(--k-marine); background: #fff; border: 2px dashed var(--k-marine); border-radius: 16px; }
+    .ajouter:disabled { opacity: 0.4; }
+    .ajouter ion-icon { font-size: 22px; }
+    .panier { margin-top: 12px; padding: 10px; background: #eef3fd; border: 1px solid #c9d7f3; border-radius: 18px; }
+    .panier-titre { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--k-marine); }
+    .panier-titre b { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; font-size: 13px; color: #fff; background: var(--k-marine); border-radius: 99px; }
+    .article { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; margin-top: 6px; background: #fff; border-radius: 14px; }
+    .article > b { flex: 1; min-width: 0; font-size: 16px; color: var(--k-nuit); overflow-wrap: anywhere; }
+    .article-qte { display: flex; align-items: center; gap: 4px; }
+    .article-qte button { display: grid; place-items: center; width: 36px; height: 36px; font-size: 18px; color: var(--k-nuit); background: var(--k-fond); border: 1px solid var(--k-bord); border-radius: 10px; }
+    .article-qte button:disabled { opacity: 0.4; }
+    .article-qte output { min-width: 34px; text-align: center; font-size: 18px; font-weight: 900; color: var(--k-nuit); }
+    .article .retirer { display: grid; place-items: center; padding: 0; font-size: 24px; color: var(--k-erreur); background: none; border: 0; }
+    .articles { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+    .articles li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 10px; background: var(--k-fond); border-radius: 12px; }
+    .a-ref { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .a-ref b { font-size: 15.5px; color: var(--k-nuit); overflow-wrap: anywhere; }
+    .a-ref small { font-size: 13px; color: var(--k-texte); }
+    .a-etat { flex: none; padding: 3px 9px; font-size: 12px; font-weight: 800; border-radius: 99px; color: #8a4b00; background: var(--k-orange-clair); }
+    .articles li[data-statut='en_preparation'] .a-etat { color: #1a5bb5; background: #e7f0fc; }
+    .articles li[data-statut='servie'] .a-etat { color: #0d5c33; background: var(--k-vert-clair); }
+    .articles li[data-statut='refusee'] .a-etat { color: var(--k-erreur); background: var(--k-erreur-clair); }
+    .articles li[data-statut='annulee'] .a-etat { color: #6b7385; background: #e3e7ef; }
+    .a-info { flex-basis: 100%; font-size: 12.5px; font-weight: 700; color: #0d5c33; }
+    .a-info.motif { color: var(--k-erreur); }
     .urgence { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 16px; padding: 12px 14px; font: inherit; text-align: left; color: var(--k-nuit); background: var(--k-fond); border: 2px solid var(--k-bord); border-radius: 18px; }
     .urgence.actif { color: #fff; background: linear-gradient(135deg, #e02222, #a8121a); border-color: #a8121a; box-shadow: 0 10px 22px -12px #e02222; }
     .interrupteur { flex: none; position: relative; width: 52px; height: 30px; background: #c9cfdc; border-radius: 99px; transition: background 0.2s; }
@@ -309,9 +361,28 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
   readonly erreur = signal('');
   readonly message = signal('');
   readonly demandes = signal<DemandeMateriel[]>([]);
+  // les articles ajoutés à la demande en cours (envoyés ensemble)
+  readonly panier = signal<{ reference: string; quantite: number }[]>([]);
+  // Mes demandes : une carte par demande (ses articles dedans), la plus récente d'abord
+  readonly groupes = computed(() => {
+    const map = new Map<string, DemandeMateriel[]>();
+    for (const d of this.demandes()) map.set(d.groupe, [...(map.get(d.groupe) ?? []), d]);
+    return [...map.entries()].map(([groupe, lignes]) => {
+      lignes = [...lignes].sort((a, b) => a.id - b.id);
+      const statuts = new Set(lignes.map((l) => l.statut));
+      const statut: DemandeMateriel['statut'] = statuts.size === 1 ? lignes[0].statut
+        : statuts.has('en_attente') ? 'en_attente' : statuts.has('en_preparation') ? 'en_preparation' : 'servie';
+      return {
+        groupe, lignes, statut, destination: lignes[0].destination, urgente: lignes.some((l) => !!l.urgente),
+        date_demande: lignes[0].date_demande, matricule: lignes[0].demandeur_matricule, enAttente: lignes.some((l) => l.statut === 'en_attente'),
+      };
+    });
+  });
   readonly chargement = signal(false);
-  readonly annulation = signal<number | null>(null);
-  readonly enCours = computed(() => this.demandes().filter((d) => d.statut === 'en_attente' || d.statut === 'en_preparation').length);
+  readonly annulation = signal<string | null>(null);
+  readonly enCours = computed(() => this.groupes().filter((g) => g.lignes.some((d) => d.statut === 'en_attente' || d.statut === 'en_preparation')).length);
+  // articles envoyés : ceux du panier, plus la référence en cours de saisie
+  readonly nbArticles = () => this.panier().length + (this.reference.trim().length >= 2 && !this.panier().some((a) => a.reference === this.reference.trim().toUpperCase()) ? 1 : 0);
   private attente: ReturnType<typeof setTimeout> | undefined;
   private minuterie: ReturnType<typeof setInterval> | undefined;
 
@@ -319,7 +390,7 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
     addIcons({
       logOutOutline, searchOutline, closeCircle, flagOutline, sendOutline, refreshOutline, timeOutline, cubeOutline, checkmarkCircle,
       closeCircleOutline, alertCircle, chatbubbleOutline, hourglassOutline, ellipsisHorizontalCircleOutline, add, remove,
-      createOutline, qrCodeOutline, flash,
+      createOutline, qrCodeOutline, flash, addCircle,
     });
     effect(() => {
       const m = this.modeRef();
@@ -348,11 +419,35 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
   }
 
   pret(): boolean {
-    return this.reference.trim().length >= 2 && this.quantite() > 0 && !!this.destination();
+    return this.nbArticles() > 0 && !!this.destination();
   }
 
-  icone(d: DemandeMateriel): string {
-    return { en_attente: 'hourglass-outline', en_preparation: 'ellipsis-horizontal-circle-outline', servie: 'checkmark-circle', refusee: 'close-circle-outline', annulee: 'close-circle-outline' }[d.statut];
+  icone(statut: DemandeMateriel['statut']): string {
+    return { en_attente: 'hourglass-outline', en_preparation: 'ellipsis-horizontal-circle-outline', servie: 'checkmark-circle', refusee: 'close-circle-outline', annulee: 'close-circle-outline' }[statut];
+  }
+
+  // « Ajouter à la demande » : l'article (référence et quantité) entre dans le panier ; la même référence s'additionne
+  ajouter(): void {
+    const reference = this.reference.trim().toUpperCase().replace(/\s+/g, ' ');
+    if (reference.length < 2) return;
+    const q = this.quantite();
+    this.panier.update((l) => (l.some((a) => a.reference === reference)
+      ? l.map((a) => (a.reference === reference ? { ...a, quantite: a.quantite + q } : a))
+      : [...l, { reference, quantite: q }]));
+    this.retour.lu();
+    this.reference = '';
+    this.quantite.set(1);
+    this.choisie.set(null);
+    this.suggestions.set([]);
+    this.message.set('');
+  }
+
+  changerQuantite(reference: string, pas: number): void {
+    this.panier.update((l) => l.map((a) => (a.reference === reference ? { ...a, quantite: Math.max(1, a.quantite + pas) } : a)));
+  }
+
+  retirerArticle(reference: string): void {
+    this.panier.update((l) => l.filter((a) => a.reference !== reference));
   }
 
   taper(texte: string): void {
@@ -407,7 +502,10 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
     this.envoi.set(true);
     this.erreur.set('');
     try {
-      const r = await this.service.envoyer({ reference: this.reference.trim(), quantite: this.quantite(), destination: d, urgente: this.urgente() });
+      // les articles du panier, plus la référence encore dans la case (si elle n'a pas été ajoutée)
+      if (this.reference.trim().length >= 2) this.ajouter();
+      const r = await this.service.envoyer({ lignes: this.panier(), destination: d, urgente: this.urgente() });
+      this.panier.set([]);
       try {
         localStorage.setItem(CLE_DESTINATION, d);
       } catch {
@@ -440,10 +538,10 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
     }
   }
 
-  async annuler(d: DemandeMateriel): Promise<void> {
+  async annuler(groupe: string): Promise<void> {
     this.annulation.set(null);
     try {
-      await this.service.annuler(d.id);
+      await this.service.annulerDemande(groupe);
       await this.charger(true);
     } catch (e) {
       this.erreur.set(this.messageErreur(e as HttpErrorResponse));

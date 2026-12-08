@@ -11,24 +11,24 @@ import { DemandeLegere, DemandesNotificationsService } from '../services/demande
   template: `
     @if (service.nouvelles().length) {
       <div class="pile" role="alert" aria-live="assertive">
-        @for (d of service.nouvelles().slice(-3); track d.id) {
+        @for (d of parDemande().slice(-3); track d.id) {
           <article class="notif" [class.urgente]="d.urgente">
             <span class="cloche" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" /></svg>
             </span>
             <div class="texte">
               <b>{{ d.urgente ? '⚡ URGENT · ' : '' }}Nouvelle demande de la production</b>
-              <span class="quoi"><strong>{{ d.quantite ?? '?' }} × {{ d.reference }}</strong> → {{ d.destination }}</span>
+              <span class="quoi"><strong>{{ articles(d) }}</strong> → {{ d.destination }}</span>
               <span class="qui">Matricule <b>{{ d.demandeur_matricule ?? '—' }}</b> · {{ d.date_demande | date: 'dd/MM/yyyy' }} à {{ d.date_demande | date: 'HH:mm' }}</span>
             </div>
             <div class="actions">
               <button type="button" class="voir" (click)="voir(d)">Voir</button>
-              <button type="button" class="fermer" (click)="service.fermer(d.id)" aria-label="Fermer">×</button>
+              <button type="button" class="fermer" (click)="fermer(d)" aria-label="Fermer">×</button>
             </div>
           </article>
         }
-        @if (service.nouvelles().length > 3) {
-          <button type="button" class="plus" (click)="voirTout()">+ {{ service.nouvelles().length - 3 }} autre(s) demande(s) · tout voir</button>
+        @if (parDemande().length > 3) {
+          <button type="button" class="plus" (click)="voirTout()">+ {{ parDemande().length - 3 }} autre(s) demande(s) · tout voir</button>
         }
         @if (peutAutoriser()) {
           <button type="button" class="autoriser" (click)="autoriser()">Recevoir aussi une notification du navigateur (onglet en arrière-plan)</button>
@@ -62,8 +62,27 @@ export class NotificationsDemandes {
   private router = inject(Router);
   readonly peutAutoriser = signal('Notification' in window && Notification.permission === 'default');
 
+  // une carte par demande (son premier article), l'urgence et la liste des articles de la demande
+  parDemande(): DemandeLegere[] {
+    const vus = new Set<string | number>();
+    return this.service.nouvelles().filter((d) => {
+      const g = d.groupe ?? d.id;
+      if (vus.has(g)) return false;
+      vus.add(g);
+      return true;
+    }).map((d) => ({ ...d, urgente: this.service.nouvelles().some((x) => (x.groupe ?? x.id) === (d.groupe ?? d.id) && x.urgente) }));
+  }
+
+  articles(d: DemandeLegere): string {
+    return this.service.nouvelles().filter((x) => (x.groupe ?? x.id) === (d.groupe ?? d.id)).map((x) => `${x.quantite ?? '?'} × ${x.reference}`).join(', ');
+  }
+
+  fermer(d: DemandeLegere): void {
+    for (const x of this.service.nouvelles().filter((y) => (y.groupe ?? y.id) === (d.groupe ?? d.id))) this.service.fermer(x.id);
+  }
+
   voir(d: DemandeLegere): void {
-    this.service.fermer(d.id);
+    this.fermer(d);
     void this.router.navigateByUrl('/export');
   }
 

@@ -11,6 +11,7 @@ interface DemandeMateriel {
   quantite: number | null; // quantité demandée (comme une sortie)
   destination: string;
   urgente?: boolean | number; // en premier (migration 050)
+  groupe: string; // les articles d'une même demande (migration 051)
   statut: StatutDemande;
   motif_refus: string | null;
   colis: number | null;
@@ -38,10 +39,10 @@ const LIBELLES: Record<StatutDemande, string> = {
         </div>
         <div class="onglets" role="tablist">
           <button type="button" role="tab" [class.actif]="onglet() === 'a_servir'" [attr.aria-selected]="onglet() === 'a_servir'" (click)="onglet.set('a_servir')">
-            À servir <span class="nb" [class.alerte]="aServir().length > 0">{{ aServir().length }}</span>
+            À servir <span class="nb" [class.alerte]="nbAServir() > 0">{{ nbAServir() }}</span>
           </button>
           <button type="button" role="tab" [class.actif]="onglet() === 'traitees'" [attr.aria-selected]="onglet() === 'traitees'" (click)="onglet.set('traitees')">
-            Traitées (7 jours) <span class="nb">{{ traitees().length }}</span>
+            Traitées (7 jours) <span class="nb">{{ grouper(traitees()).length }}</span>
           </button>
         </div>
       </header>
@@ -59,14 +60,24 @@ const LIBELLES: Record<StatutDemande, string> = {
             </tr>
           </thead>
           <tbody>
-            @for (d of lignes(); track d.id) {
-              <tr [attr.data-statut]="d.statut" [class.urgente]="!!d.urgente">
-                <td><span class="case">{{ d.date_demande | date: 'dd/MM/yyyy' }}</span></td>
-                <td><span class="case heure">{{ d.date_demande | date: 'HH:mm' }}</span></td>
-                <td><span class="case mono">{{ d.demandeur_matricule ?? '—' }}</span></td>
-                <td class="mono ref">{{ d.reference }}@if (d.urgente) { <span class="badge-urgent">URGENT</span> }</td>
+            <!-- une demande = ses articles : date, heure, matricule et destination une seule fois pour la demande -->
+            @for (g of groupes(); track g.groupe) {
+            @for (d of g.lignes; track d.id; let premier = $first) {
+              <tr [attr.data-statut]="d.statut" [class.urgente]="g.urgente" [class.debut-demande]="premier">
+                @if (premier) {
+                  <td [attr.rowspan]="g.lignes.length"><span class="case">{{ d.date_demande | date: 'dd/MM/yyyy' }}</span></td>
+                  <td [attr.rowspan]="g.lignes.length"><span class="case heure">{{ d.date_demande | date: 'HH:mm' }}</span></td>
+                  <td [attr.rowspan]="g.lignes.length">
+                    <span class="case mono">{{ d.demandeur_matricule ?? '—' }}</span>
+                    @if (g.urgente) { <span class="badge-urgent">URGENT</span> }
+                    @if (g.lignes.length > 1) { <small class="nb-articles">{{ g.lignes.length }} articles</small> }
+                  </td>
+                }
+                <td class="mono ref">{{ d.reference }}</td>
                 <td class="droite"><strong>{{ d.quantite ?? '—' }}</strong></td>
-                <td><span class="dest">{{ d.destination }}</span></td>
+                @if (premier) {
+                  <td [attr.rowspan]="g.lignes.length"><span class="dest">{{ d.destination }}</span></td>
+                }
                 <!-- vide jusqu'à la sortie ; ensuite le matricule du magasinier qui a sorti le produit -->
                 <td class="resultat">
                   @if (d.statut === 'servie') {
@@ -78,6 +89,7 @@ const LIBELLES: Record<StatutDemande, string> = {
                 </td>
                 <td><span class="statut" [attr.data-statut]="d.statut">{{ libelles[d.statut] }}</span></td>
               </tr>
+            }
             } @empty {
               <tr><td colspan="8" class="vide">{{ onglet() === 'a_servir' ? 'Aucune demande à servir.' : 'Aucune demande traitée ces 7 derniers jours.' }}</td></tr>
             }
@@ -104,6 +116,9 @@ const LIBELLES: Record<StatutDemande, string> = {
     tr[data-statut='en_attente'] td:first-child { box-shadow: inset 4px 0 0 var(--rouge); }
     tr[data-statut='en_preparation'] td:first-child { box-shadow: inset 4px 0 0 #1a5bb5; }
     tr.urgente td { background: #fff4f4; }
+    tr.debut-demande td { border-top: 2px solid #d5dbe8; }
+    td[rowspan] { vertical-align: top; }
+    .nb-articles { display: block; margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--gris); }
     tr.urgente td:first-child { box-shadow: inset 5px 0 0 #e02222 !important; }
     .badge-urgent { display: inline-block; margin-left: 8px; padding: 2px 8px; font-family: inherit; font-size: 11px; font-weight: 900; letter-spacing: 0.04em; color: #fff; background: #e02222; border-radius: 99px; }
     .case { display: inline-block; padding: 3px 9px; font-weight: 700; color: var(--nuit); background: #f1f4fa; border: 1px solid var(--bord); border-radius: 7px; white-space: nowrap; }
@@ -133,6 +148,14 @@ export class DemandesProduction implements OnInit, OnDestroy {
   readonly traitees = signal<DemandeMateriel[]>([]);
   readonly erreur = signal('');
   readonly aServirNombre = output<number>({ alias: 'aServir' }); // nombre de demandes à servir (badge de la page)
+  // une demande = ses articles (même groupe), dans l'ordre du serveur
+  grouper(lignes: DemandeMateriel[]): { groupe: string; urgente: boolean; lignes: DemandeMateriel[] }[] {
+    const map = new Map<string, DemandeMateriel[]>();
+    for (const d of lignes) map.set(d.groupe, [...(map.get(d.groupe) ?? []), d]);
+    return [...map.entries()].map(([groupe, l]) => ({ groupe, urgente: l.some((x) => !!x.urgente), lignes: l }));
+  }
+  readonly groupes = computed(() => this.grouper(this.lignes()));
+  readonly nbAServir = computed(() => this.grouper(this.aServir()).length);
   readonly lignes = computed(() => (this.onglet() === 'a_servir' ? this.aServir() : this.traitees()));
   private minuterie: ReturnType<typeof setInterval> | undefined;
 
@@ -152,7 +175,7 @@ export class DemandesProduction implements OnInit, OnDestroy {
         firstValueFrom(this.http.get<DemandeMateriel[]>('/api/mobile/demandes/historique')),
       ]);
       this.aServir.set(a);
-      this.aServirNombre.emit(a.length);
+      this.aServirNombre.emit(this.grouper(a).length);
       this.traitees.set(t);
       this.erreur.set('');
     } catch {
