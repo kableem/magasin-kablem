@@ -86,6 +86,9 @@
           <th>Destination</th>
           <th>Par</th>
           <th>Contrôle</th>
+          @if (estAdministrateur()) {
+            <th></th>
+          }
         </tr>
       </thead>
       <tbody>
@@ -125,10 +128,16 @@
                 </small>
               }
             </td>
+            @if (estAdministrateur()) {
+              <!-- administrateur : supprimer la sortie, directement (les produits ne reviennent pas au stock) -->
+              <td class="col-supprimer">
+                <button type="button" class="btn-supprimer" [disabled]="suppression() === e.id" (click)="supprimer(e)" title="Supprimer cette sortie"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg></button>
+              </td>
+            }
           </tr>
         } @empty {
           <tr>
-            <td colspan="7" class="vide">
+            <td [attr.colspan]="estAdministrateur() ? 8 : 7" class="vide">
               @if (chargement()) {
                 Chargement…
               } @else if (exports().length) {

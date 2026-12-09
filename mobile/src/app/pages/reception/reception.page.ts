@@ -256,7 +256,7 @@ interface ModeScan {
           } @else {
 
           @if (separee() && aDesPlates() && voir('cosse')) {
-            <!-- Palette de cosses : des cartons neufs seulement (rangée entière en haut) ; les cosses séparées n'y vont jamais -->
+            <!-- Palette de cosses : des cartons neufs seulement (rangée entière au niveau 1 des blocs A, B ou F) ; les cosses séparées n'y vont jamais -->
             @if (modeCosses() === 'carton' && choisi()?.palette_ouverte; as pc) {
               <div class="bandeau-palette k-apparait">
                 <span class="pastille-palette"><ion-icon name="grid-outline"></ion-icon></span>
@@ -490,7 +490,7 @@ interface ModeScan {
               <ion-icon name="download-outline"></ion-icon>
               <p>
                 @if (aDesPlates()) {
-                  <b>Scannez le ticket de chaque produit reçu.</b> Cosses en <b>Cartons</b> : les tickets d'un carton, puis « Terminer le carton » (le suivant s'ouvre au scan suivant) ; les cartons vont sur la palette ouverte, « Terminer la palette » quand elle est pleine (la palette se range en haut).
+                  <b>Scannez le ticket de chaque produit reçu.</b> Cosses en <b>Cartons</b> : les tickets d'un carton, puis « Terminer le carton » (le suivant s'ouvre au scan suivant) ; les cartons vont sur la palette ouverte, « Terminer la palette » quand elle est pleine (la palette se range au niveau 1 des blocs A, B ou F).
                   En <b>Séparées</b> : scannez simplement, sans palette (elles se rangent aux niveaux 1 et 2). Les étiquettes des cartons s'imprimeront sur le web.
                 } @else {
                   <b>Scannez le ticket de chaque produit reçu</b> : l'application contrôle le produit, le lot et les quantités.

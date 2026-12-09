@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { IonContent, IonIcon, ViewWillEnter } from '@ionic/angular/standalone';
 import { addIcons } from 'ionicons';
-import { arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, sparklesOutline, flash } from 'ionicons/icons';
+import { arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, sparklesOutline, flash, layersOutline, refreshCircleOutline } from 'ionicons/icons';
 import { AuthService } from '../../services/auth.service';
 import { ControlesService } from '../../services/controles.service';
 import { DemandesService } from '../../services/demandes.service';
@@ -77,6 +77,26 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
           </span>
           <ion-icon class="fleche" name="chevron-forward"></ion-icon>
         </a>
+        <a class="carte wip k-apparait" routerLink="/wip" style="animation-delay: 140ms">
+          <span class="bulle"><ion-icon name="refresh-circle-outline"></ion-icon></span>
+          <span class="texte">
+            <strong>Retour WIP P1</strong>
+            <small>Bobines revenues de la production</small>
+            <span class="etapes"><i>Ticket vert</i><i>Quantité restante</i><i>Emplacement WIP</i></span>
+          </span>
+          <ion-icon class="fleche" name="chevron-forward"></ion-icon>
+        </a>
+        @if (gestionnaire()) {
+          <a class="carte ranger k-apparait" routerLink="/gestion-stock" style="animation-delay: 150ms">
+            <span class="bulle"><ion-icon name="layers-outline"></ion-icon></span>
+            <span class="texte">
+              <strong>Gestion de stock</strong>
+              <small>Mettre le stock réel du magasin dans l'application</small>
+              <span class="etapes"><i>Emplacement</i><i>Étiquettes</i><i>Terminer</i></span>
+            </span>
+            <ion-icon class="fleche" name="chevron-forward"></ion-icon>
+          </a>
+        }
       </nav>
 
       @if (!enLigne()) {
@@ -123,6 +143,7 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
     .urgence .etapes i { color: var(--k-rouge-fonce); background: #ffe1de; }
     .ranger { min-height: 104px; color: var(--k-nuit); background: var(--k-vert-clair); border: 1px solid #bfe6cf; }
     .ranger .bulle { color: #fff; background: var(--k-vert); }
+    .wip .bulle { color: #fff; background: #c77a12; }
     .ranger .texte strong { font-size: 23px; }
     .ranger .etapes i { color: var(--k-vert); background: var(--k-surface); }
     .fleche { flex: none; font-size: 26px; opacity: 0.55; }
@@ -138,6 +159,8 @@ export class MenuPage implements ViewWillEnter {
   readonly roles = LIBELLES_ROLES;
   readonly mesControles = signal<ControleResume[]>([]);
   private demandes = inject(DemandesService);
+  // administrateur seulement : aussi la session Gestion de stock
+  readonly gestionnaire = computed(() => this.auth.session()?.utilisateur.role === 'admin');
   readonly demandesProduction = signal(0); // demandes de la production en attente (filistes)
   readonly enLigne = signal(navigator.onLine);
   readonly salutation = new Date().getHours() < 18 ? 'Bonjour' : 'Bonsoir';
@@ -150,7 +173,7 @@ export class MenuPage implements ViewWillEnter {
   readonly nbAlertes = computed(() => this.duJour().filter((c) => c.couleur !== 'vert').length);
 
   constructor() {
-    addIcons({ sparklesOutline, arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, flash });
+    addIcons({ sparklesOutline, arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, flash, layersOutline, refreshCircleOutline });
     window.addEventListener('online', () => this.enLigne.set(true));
     window.addEventListener('offline', () => this.enLigne.set(false));
   }

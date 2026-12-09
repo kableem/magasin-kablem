@@ -15,7 +15,12 @@ async function piecesParLigne(connexion, receptionIds) {
      GROUP BY c.reception_id`,
     [ids]
   );
-  for (const l of lignes) {
+  // bobines revenues de la production (retour WIP P1, migration 053) : la quantité restante écrite par le magasinier
+  const [retours] = await connexion.query(
+    'SELECT reception_id, COUNT(*) AS colis, SUM(pieces) AS pieces, MIN(pieces) AS mini, MAX(pieces) AS maxi, 0 AS sans FROM retours_wip WHERE reception_id IN (?) GROUP BY reception_id',
+    [ids]
+  );
+  for (const l of [...lignes, ...retours]) {
     if (Number(l.sans) > 0) continue; // un colis sans quantité lue : pièces inconnues
     infos.set(l.reception_id, { colis: Number(l.colis), pieces: Number(l.pieces), mini: Number(l.mini), maxi: Number(l.maxi) });
   }

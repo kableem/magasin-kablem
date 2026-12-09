@@ -89,6 +89,8 @@ tr.inactif .avatar { filter: grayscale(1); opacity: 0.6; }
 .stat-vert { border-left-color: #1d8a52; }
 .avatar[data-role='filiste'] { background: linear-gradient(135deg, #1d8a52, #0f6a3a); }
 .badge[data-role='filiste'] { color: #0f6a3a; background: #e3f5ec; }
+.avatar[data-role='gestion_stock'] { background: linear-gradient(135deg, #b9782a, #8a5a1c); }
+.badge[data-role='gestion_stock'] { color: #8a5a1c; background: #f6ead8; }
 @media (max-width: 1100px) { .stats { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 

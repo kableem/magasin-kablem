@@ -3,6 +3,8 @@ import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { formatNombre } from '../../services/reception';
+import { AuthService } from '../../services/auth';
+import { ToastService } from '../../services/toast';
 
 type StatutDemande = 'en_attente' | 'en_preparation' | 'servie' | 'refusee' | 'annulee';
 interface DemandeMateriel {
@@ -57,6 +59,9 @@ const LIBELLES: Record<StatutDemande, string> = {
             <tr>
               <th>Date</th><th>Heure</th><th>Matricule</th><th>Référence</th><th class="droite">Quantité</th>
               <th>Destination</th><th>Sortie par</th><th>État</th>
+              @if (estAdministrateur()) {
+                <th></th>
+              }
             </tr>
           </thead>
           <tbody>
@@ -88,10 +93,16 @@ const LIBELLES: Record<StatutDemande, string> = {
                   }
                 </td>
                 <td><span class="statut" [attr.data-statut]="d.statut">{{ libelles[d.statut] }}</span></td>
+                @if (estAdministrateur()) {
+                  <!-- administrateur : supprimer cet article de la demande, directement -->
+                  <td class="col-supprimer">
+                    <button type="button" class="btn-supprimer" [disabled]="suppression() === d.id" (click)="supprimer(d)" title="Supprimer cette demande"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg></button>
+                  </td>
+                }
               </tr>
             }
             } @empty {
-              <tr><td colspan="8" class="vide">{{ onglet() === 'a_servir' ? 'Aucune demande à servir.' : 'Aucune demande traitée ces 7 derniers jours.' }}</td></tr>
+              <tr><td [attr.colspan]="estAdministrateur() ? 9 : 8" class="vide">{{ onglet() === 'a_servir' ? 'Aucune demande à servir.' : 'Aucune demande traitée ces 7 derniers jours.' }}</td></tr>
             }
           </tbody>
         </table>
@@ -141,6 +152,10 @@ const LIBELLES: Record<StatutDemande, string> = {
 })
 export class DemandesProduction implements OnInit, OnDestroy {
   private http = inject(HttpClient);
+  private auth = inject(AuthService);
+  private toast = inject(ToastService);
+  readonly estAdministrateur = computed(() => this.auth.utilisateur()?.role === 'admin');
+  readonly suppression = signal<number | null>(null);
   readonly nombre = formatNombre;
   readonly libelles = LIBELLES;
   readonly onglet = signal<'a_servir' | 'traitees'>('a_servir');
@@ -166,6 +181,20 @@ export class DemandesProduction implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     clearInterval(this.minuterie);
+  }
+
+  // Administrateur : la demande (cet article) est effacée tout de suite
+  async supprimer(d: DemandeMateriel): Promise<void> {
+    this.suppression.set(d.id);
+    try {
+      await firstValueFrom(this.http.delete(`/api/admin/demandes/${d.id}`));
+      this.toast.afficher(`Demande supprimée : ${d.reference}`);
+    } catch (err) {
+      this.toast.afficher((err as { error?: { message?: string } }).error?.message ?? 'Suppression impossible', true);
+    } finally {
+      this.suppression.set(null);
+      await this.charger();
+    }
   }
 
   async charger(): Promise<void> {

@@ -1021,10 +1021,10 @@ async function suggestionPalette(connexion, paletteId, scanne) {
 }
 
 // Emplacement de la palette (le même calcul pour la suggestion et le rangement) : palette de bobines au niveau 0,
-// palette de cosses ou de connecteurs en haut ; sinon la zone tampon ; null s'il n'y a aucune place
+// palette de cartons de cosses au niveau 1 des blocs A, B et F, palette de connecteurs en haut ; sinon la zone tampon ; null s'il n'y a aucune place
 async function placePalette(connexion, palette, vue, verrou = false) {
   if (palette.famille === 'bobine') return P.emplacementPaletteBobines(await occupation(connexion, verrou), await capaciteTampon(connexion), vue.liste);
-  return C.emplacementPourCarton(await occupation(connexion, verrou), await capaciteTampon(connexion));
+  return C.emplacementPourCarton(await occupation(connexion, verrou), await capaciteTampon(connexion), palette.famille ?? 'cosse');
 }
 
 async function rangerPalette(connexion, req, paletteId, scanne, code) {
@@ -1036,8 +1036,10 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
   if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
     return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Rien n'est enregistré.` });
   }
-  if (!bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'connecteur') {
-    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de cartons de cosses se range en haut (niveaux 3 et 4, 4 et 5 du bloc E), pas en ${code}. Rien n'est enregistré.` });
+  const connecteurs = palette.famille === 'connecteur';
+  if (!bobines && !R.estTampon(code) && R.typeEmplacement(code) !== (connecteurs ? 'connecteur' : 'carton_cosse')) {
+    const ou = connecteurs ? 'Une palette de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)' : 'Une palette de cartons de cosses se range au niveau 1 des blocs A, B et F';
+    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `${ou}, pas en ${code}. Rien n'est enregistré.` });
   }
   // Seul l'emplacement donné par l'application est accepté (le même calcul que la suggestion) : la palette ne se pose
   // jamais ailleurs. Si cette place a été prise entre-temps (autre palette), l'application en donne une nouvelle.

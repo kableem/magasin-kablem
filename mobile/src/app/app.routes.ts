@@ -15,6 +15,10 @@ export const routes: Routes = [
   { path: 'e/:code', canActivate: [connecteGuard], loadComponent: () => import('./pages/consulter/consulter.page').then((m) => m.ConsulterPage) },
   // filiste : demandes de matériel au magasin (sa seule page)
   { path: 'demande', canActivate: [connecteGuard], loadComponent: () => import('./pages/demande/demande.page').then((m) => m.DemandePage) },
+  // retour WIP P1 (migration 053) : bobines revenues de la production
+  { path: 'wip', canActivate: [connecteGuard], loadComponent: () => import('./pages/wip/wip.page').then((m) => m.WipPage) },
+  // gestion de stock (migration 052) : mettre le stock réel du magasin dans l'application
+  { path: 'gestion-stock', canActivate: [connecteGuard], loadComponent: () => import('./pages/gestion-stock/gestion-stock.page').then((m) => m.GestionStockPage) },
   { path: 'attente', canActivate: [connecteGuard], loadComponent: () => import('./pages/attente/attente.page').then((m) => m.AttentePage) },
   { path: '', redirectTo: 'menu', pathMatch: 'full' },
   { path: '**', redirectTo: 'menu' },

@@ -27,8 +27,8 @@ interface CartonEnMain { qr: string; numero: number; reference: string; lot: str
 // « Ranger le magasin » : le magasinier range librement, sans suggestion du système.
 // Il scanne le produit (ticket), l'emplacement où il le prend, puis l'emplacement d'arrivée de son choix ;
 // il peut aussi commencer par l'étiquette d'un emplacement (puis un produit de cet emplacement, ou toute
-// la palette). Cartons de cosses : l'étiquette d'un ou de plusieurs cartons, puis l'arrivée (une palette du haut,
-// un emplacement vide du haut ou la zone tampon). L'API contrôle chaque déplacement (le produit est bien là, l'arrivée respecte les règles du
+// la palette). Cartons de cosses : l'étiquette d'un ou de plusieurs cartons, puis l'arrivée (une palette de cartons,
+// un emplacement vide : niveau 1 des blocs A, B, F pour les cosses, en haut pour les connecteurs ; ou la zone tampon). L'API contrôle chaque déplacement (le produit est bien là, l'arrivée respecte les règles du
 // magasin) et l'enregistre avec son matricule ; les refus sont notés aussi.
 @Component({
   selector: 'app-ranger',
@@ -93,7 +93,7 @@ interface CartonEnMain { qr: string; numero: number; reference: string; lot: str
       <!-- Ce qu'il faut savoir à l'étape en cours -->
       @if (etape() === 'cartons') {
         <section class="info k-carte k-apparait">
-          <p>Scannez <b>d'autres cartons</b> si vous en prenez plusieurs, puis <b>l'étiquette de l'arrivée</b> : une palette du haut (ils s'y ajoutent), un emplacement vide du haut (nouvelle palette) ou la zone tampon.</p>
+          <p>Scannez <b>d'autres cartons</b> si vous en prenez plusieurs, puis <b>l'étiquette de l'arrivée</b> : une palette de cartons de la même famille (ils s'y ajoutent), un emplacement vide (nouvelle palette : cartons de cosses au niveau 1 des blocs A, B ou F, cartons de connecteurs en haut) ou la zone tampon.</p>
           <ul class="cartons">
             @for (k of cartons(); track k.qr) {
               <li class="k-apparait">

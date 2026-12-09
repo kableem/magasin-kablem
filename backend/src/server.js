@@ -29,6 +29,8 @@ const mobileDescenteRoutes = require('./routes/mobile-descente');
 const mobileRangerRoutes = require('./routes/mobile-ranger');
 const rangerRoutes = require('./routes/ranger');
 const mobileInventaireRoutes = require('./routes/mobile-inventaire');
+const mobileGestionStockRoutes = require('./routes/mobile-gestion-stock');
+const mobileWipRoutes = require('./routes/mobile-wip');
 const journalRoutes = require('./routes/journal');
 const { verifierToken, exigerRole, exigerMagasin, exigerGestionnaire } = require('./middleware/auth');
 
@@ -73,6 +75,8 @@ app.use('/api/exports', verifierToken, exigerMagasin(), exportsRoutes);
 app.use('/api/reclamations', verifierToken, exigerMagasin(), reclamationsRoutes);
 app.use('/api/tableau-de-bord', verifierToken, exigerGestionnaire(), tableauDeBordRoutes);
 app.use('/api/utilisateurs', verifierToken, exigerRole('admin'), utilisateursRoutes);
+// suppressions directes de l'administrateur : lignes de stock, sorties, demandes de la production
+app.use('/api/admin', verifierToken, exigerRole('admin'), require('./routes/admin-suppressions'));
 app.use('/api/articles', verifierToken, exigerGestionnaire(), articlesRoutes); // administrateur et chef de magasin
 app.use('/api/mobile/export', verifierToken, exigerMagasin(), mobileExportRoutes);
 app.use('/api/mobile/receptions', verifierToken, exigerMagasin(), mobileReceptionRoutes);
@@ -83,6 +87,10 @@ app.use('/api/mobile/urgence', verifierToken, exigerMagasin(), mobileUrgenceRout
 app.use('/api/mobile/descente', verifierToken, exigerMagasin(), mobileDescenteRoutes);
 app.use('/api/mobile/ranger', verifierToken, exigerMagasin(), mobileRangerRoutes);
 app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInventaireRoutes);
+// Gestion de stock (migration 052) : le compte « gestion de stock » et l'administrateur seulement
+// Retour WIP P1 (migration 053) : bobines revenues de la production
+app.use('/api/mobile/wip', verifierToken, exigerMagasin(), mobileWipRoutes);
+app.use('/api/mobile/gestion-stock', verifierToken, exigerRole('gestion_stock', 'admin'), mobileGestionStockRoutes);
 app.use('/api/journal', verifierToken, exigerGestionnaire(), journalRoutes);
 // Identification : code fournisseur → code Kablem (tous les comptes du magasin)
 app.use('/api/identification', verifierToken, exigerMagasin(), require('./routes/identification'));

@@ -17,8 +17,9 @@ const SEUIL_CRITIQUE = 0.9; // 90 % : critique
 
 const ZONES = [
   { cle: 'bobines', type: 'bobine', libelle: 'Bobines', detail: 'Niveau 0, blocs A à D', niveaux: [0] },
-  { cle: 'cosses', type: 'cosse', libelle: 'Cosses séparées', detail: 'Niveaux 1 et 2 (1 à 3 du bloc E)', niveaux: [1, 2, 3] },
-  { cle: 'connecteurs', type: 'connecteur', libelle: 'Connecteurs et cartons de cosses', detail: 'Niveaux 3 et 4 (4 et 5 du bloc E)', niveaux: [3, 4, 5] },
+  { cle: 'cosses', type: 'cosse', libelle: 'Cosses séparées', detail: 'Niveaux 1 et 2 des blocs C, D, E, G (et 3 du bloc E)', niveaux: [1, 2, 3] },
+  { cle: 'cartons_cosses', type: 'carton_cosse', libelle: 'Cartons de cosses', detail: 'Niveau 1 des blocs A, B et F', niveaux: [1] },
+  { cle: 'connecteurs', type: 'connecteur', libelle: 'Connecteurs', detail: 'Niveaux 3 et 4 (4 et 5 du bloc E)', niveaux: [3, 4, 5] },
 ];
 
 // Taux de remplissage d'une palette (0 à 1) : nombre de produits / capacité ;
@@ -61,7 +62,7 @@ router.get('/', async (req, res, next) => {
     // ---------- Remplissage ----------
     const remplissage = ZONES.map((z) => ({
       ...z,
-      // par type de place : bobines = blocs A à D (le niveau 0 des blocs E à H = bobines WIP, non géré), places bloquées exclues,
+      // par type de place : bobines = blocs A à D (niveau 0 des blocs E à G = bobines WIP P1 ; bloc H non utilisé), places bloquées exclues,
       // bloc E : le niveau 3 compte avec les cosses séparées
       ...resumer(R.emplacementsDuType(z.type), parPlace),
     }));

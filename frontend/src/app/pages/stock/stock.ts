@@ -19,6 +19,7 @@ import {
   libelleProduit,
 } from '../../services/reception';
 import { ToastService } from '../../services/toast';
+import { HttpClient } from '@angular/common/http';
 import { AuthService, peutGererMagasin } from '../../services/auth';
 import {
   EMPLACEMENTS_PAR_PROXIMITE,
@@ -26,7 +27,7 @@ import {
   RANG_PROXIMITE,
   codeDuNumero,
   typeEmplacement,
-  EMPLACEMENTS_BLOQUES,
+  raisonBlocage,
   NUMEROS_MAGASIN,
   TOUS_LES_EMPLACEMENTS,
   estTampon,
@@ -35,6 +36,10 @@ import {
   placeConnecteur,
   placeDisponible,
 } from '../emplacements/plan-magasin';
+
+// Type de place attendu : une palette de cartons de cosses va au niveau 1 des blocs A, B et F, pas avec les cosses séparées
+const typeAttendu = (l: { type: string; palette_cosses_id?: number | null }) =>
+  (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type) as 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur';
 
 @Component({
   selector: 'app-stock',
@@ -46,6 +51,8 @@ export class Stock implements OnInit {
   private service = inject(ReceptionService);
   private toast = inject(ToastService);
   private auth = inject(AuthService);
+  private http = inject(HttpClient);
+  readonly suppression = signal<number | null>(null); // ligne en cours de suppression
 
   // L'administrateur et le chef de magasin choisissent ou changent un emplacement ; le magasinier le consulte
   readonly estAdmin = computed(() => peutGererMagasin(this.auth.utilisateur()));
@@ -56,6 +63,7 @@ export class Stock implements OnInit {
   readonly libelle = libelleProduit;
   readonly nombre = formatNombre;
   readonly libelleNiveaux = LIBELLE_NIVEAUX_TYPE;
+  readonly typeAttendu = typeAttendu;
 
   // Une ligne par entrée en stock, déjà triée par le serveur (référence puis FIFO)
   lignes = signal<LigneStock[]>([]);
@@ -101,14 +109,14 @@ export class Stock implements OnInit {
   });
 
   // Emplacements où la ligne peut aller : niveau prévu pour son type
-  // (bobines : 0, cosses séparées : 1-2, connecteurs et palettes de cartons de cosses neufs : 3-4) et place sur la palette
+  // (bobines : 0, cosses séparées : 1-2 des blocs C, D, E, G, palettes de cartons de cosses : 1 des blocs A, B, F,
+  // connecteurs : 3-4) et place sur la palette
   // (1 grande bobine, 2 moyennes ou 6 petites de même taille ; une palette de cartons de cosses : un emplacement vide)
   readonly emplacementsLibres = computed(() => {
     const ligne = this.aAffecter();
     if (!ligne) return [];
     const occupants = this.occupants();
     // Connecteurs (provisoire) : seulement la même référence et le même lot (sans compter la ligne elle-même)
-    const enHaut = ligne.type === 'connecteur' || !!ligne.palette_cosses_id; // palette de cartons : en haut
     const accepte = (code: string, _niveau: number) => {
       const occ = (occupants.get(code) ?? []).filter((o) => o.id !== ligne.id);
       if (ligne.palette_cosses_id) return occ.every((o) => o.palette_cosses_id === ligne.palette_cosses_id); // 1 emplacement = 1 palette
@@ -118,7 +126,7 @@ export class Stock implements OnInit {
     };
     // Du plus proche au plus loin de la porte, puis la zone tampon
     return [
-      ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === (enHaut ? 'connecteur' : ligne.type) && accepte(e.code, e.niveau)).map(
+      ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === typeAttendu(ligne) && accepte(e.code, e.niveau)).map(
         (e) => e.code
       ),
       ...placesTampon(this.capaciteTampon()).filter((c) => accepte(c, 3)),
@@ -251,6 +259,23 @@ export class Stock implements OnInit {
     });
   }
 
+  // Administrateur : la ligne est retirée du stock tout de suite (sans motif ni confirmation)
+  supprimerLigne(l: LigneStock): void {
+    this.suppression.set(l.id);
+    this.http.post<{ message: string }>('/api/admin/stock/supprimer', { ids: l.ids ?? [l.id] }).subscribe({
+      next: (r) => {
+        this.suppression.set(null);
+        this.lignes.update((liste) => liste.filter((x) => x !== l));
+        this.toast.afficher(`${l.reference} lot ${l.lot} : ${r.message}`);
+      },
+      error: (err) => {
+        this.suppression.set(null);
+        this.toast.afficher(err.error?.message ?? 'Suppression impossible', true);
+        this.charger();
+      },
+    });
+  }
+
   ouvrirAffectation(l: LigneStock): void {
     if (!this.estAdmin()) return;
     this.aAffecter.set(l);
@@ -272,14 +297,14 @@ export class Stock implements OnInit {
     if (emplacement && (typeEmplacement(emplacement) === 'bloque' || typeEmplacement(emplacement) === 'bobine_wip')) {
       this.erreurAffectation.set(
         typeEmplacement(emplacement) === 'bloque'
-          ? `On ne pose rien en ${valeur} : ${EMPLACEMENTS_BLOQUES.get(emplacement.code)}.`
-          : `${valeur} sert au stockage des bobines WIP (blocs E à H, niveau 0) : les bobines des imports vont dans les blocs A à D.`
+          ? `On ne pose rien en ${valeur} : ${raisonBlocage(emplacement.code)}.`
+          : `${valeur} sert aux bobines WIP P1 (blocs E à G, niveau 0, entrées par l'inventaire) : les bobines des imports vont dans les blocs A à D.`
       );
       return;
     }
-    if (emplacement && typeEmplacement(emplacement) !== ligne.type) {
+    if (emplacement && typeEmplacement(emplacement) !== typeAttendu(ligne)) {
       this.erreurAffectation.set(
-        `Une palette « ${this.libelle(ligne)} » se range au ${this.libelleNiveaux[ligne.type]} (${valeur} est au niveau ${emplacement.niveau}).`
+        `Une palette « ${this.libelle(ligne)} » se range au ${this.libelleNiveaux[typeAttendu(ligne)]} (${valeur} : bloc ${emplacement.bloc}, niveau ${emplacement.niveau}).`
       );
       return;
     }

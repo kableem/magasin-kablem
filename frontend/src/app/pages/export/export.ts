@@ -2,6 +2,9 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { DemandesProduction } from './demandes-production';
+import { HttpClient } from '@angular/common/http';
+import { AuthService } from '../../services/auth';
+import { ToastService } from '../../services/toast';
 import {
   ExportProduction,
   ReceptionService,
@@ -21,6 +24,11 @@ import {
 })
 export class Export implements OnInit {
   private service = inject(ReceptionService);
+  private http = inject(HttpClient);
+  private auth = inject(AuthService);
+  private toast = inject(ToastService);
+  readonly estAdministrateur = computed(() => this.auth.utilisateur()?.role === 'admin');
+  readonly suppression = signal<number | null>(null);
   // Deux vues : les demandes de la production (par défaut) et le détail des sorties
   readonly vue = signal<'demandes' | 'sorties'>('demandes');
   readonly nbDemandes = signal(0); // demandes à servir (badge du bouton)
@@ -76,6 +84,22 @@ export class Export implements OnInit {
       error: () => {
         this.chargement.set(false);
         this.erreur.set('Impossible de charger les exports (API lancée ?)');
+      },
+    });
+  }
+
+  // Administrateur : la sortie est effacée tout de suite ; les produits ne reviennent pas au stock
+  supprimer(e: ExportProduction): void {
+    this.suppression.set(e.id);
+    this.http.delete<{ message: string }>(`/api/admin/exports/${e.id}`).subscribe({
+      next: () => {
+        this.suppression.set(null);
+        this.exports.update((l) => l.filter((x) => x.id !== e.id));
+        this.toast.afficher(`Sortie supprimée : ${e.quantite} × ${e.reference}`);
+      },
+      error: (err) => {
+        this.suppression.set(null);
+        this.toast.afficher(err.error?.message ?? 'Suppression impossible', true);
       },
     });
   }

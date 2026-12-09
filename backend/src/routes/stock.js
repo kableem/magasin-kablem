@@ -345,7 +345,11 @@ router.get('/verification', async (req, res, next) => {
     const inconnus = lignes.filter((l) => l.emplacement && !R.emplacementValide(l.emplacement, capaciteT));
     const mauvaisNiveau = lignes.filter((l) => {
       const typePlace = l.emplacement && R.typeEmplacement(l.emplacement);
-      return typePlace && typePlace !== l.type;
+      if (!typePlace || typePlace === 'bloque') return Boolean(typePlace);
+      // bobines WIP P1 (niveau 0 des blocs E à G) ; cosses inventoriées dans les cartons du niveau 1 des blocs A, B et F
+      if (typePlace === 'bobine_wip') return l.type !== 'bobine';
+      if (typePlace === 'carton_cosse') return l.type !== 'cosse';
+      return typePlace !== R.typeAttendu(l);
     });
     ajouter(
       'emplacements', 'Emplacements et niveaux',
@@ -355,7 +359,7 @@ router.get('/verification', async (req, res, next) => {
         : 'Chaque produit est sur un emplacement existant, au bon niveau',
       [
         ...inconnus.map((l) => `${nomProduit(l)} : l'emplacement ${l.emplacement} n'existe pas`),
-        ...mauvaisNiveau.map((l) => `${nomProduit(l)} (${l.type}) en ${l.emplacement} : se range ${R.AU_NIVEAU[l.type]}`),
+        ...mauvaisNiveau.map((l) => `${nomProduit(l)} (${l.type}) en ${l.emplacement} : se range ${R.AU_NIVEAU[R.typeAttendu(l)]}`),
       ]
     );
 
@@ -429,10 +433,10 @@ router.get('/verification', async (req, res, next) => {
 });
 
 // ---------- Historique des changements d'emplacement ----------
-const ORIGINES = { deplacement: 'Déplacement', plan_import: "Plan d'import modifié", automatique: 'Automatique', regroupement: 'Ranger le magasin', inventaire: 'Inventaire', suppression_import: "Suppression d'un import" };
+const ORIGINES = { deplacement: 'Déplacement', plan_import: "Plan d'import modifié", automatique: 'Automatique', regroupement: 'Ranger le magasin', inventaire: 'Inventaire', suppression_import: "Suppression d'un import", retour_wip: 'Retour WIP P1' };
 const TYPES = { bobine: 'Bobine', cosse: 'Cosse', connecteur: 'Connecteur' };
 const TAILLES = { grande: 'grande', moyenne: 'moyenne', petite: 'petite' };
-const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste' };
+const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste', gestion_stock: 'Gestion de stock' };
 
 const libelleType = (m) => TYPES[m.type] + (m.taille_bobine ? ' ' + TAILLES[m.taille_bobine] : '');
 

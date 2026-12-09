@@ -348,3 +348,10 @@ html, body { margin: 0; font-family: "Titillium Web", "Segoe UI", Arial, sans-se
 .btn-fichier:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
 .btn-fichier.petit { height: 34px; padding: 0 12px 0 9px; gap: 6px; font-size: 13px; border-radius: 8px; }
 .btn-fichier.petit svg { width: 17px; height: 17px; }
+
+/* Bouton « Supprimer » de l'administrateur (stock, sorties, demandes) */
+.col-supprimer { width: 1%; white-space: nowrap; text-align: right; }
+.btn-supprimer { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #c62828; background: #fff; border: 1px solid #f3c6c6; border-radius: 8px; cursor: pointer; }
+.btn-supprimer svg { width: 18px; fill: currentColor; }
+.btn-supprimer:hover:not(:disabled) { color: #fff; background: #c62828; border-color: #c62828; }
+.btn-supprimer:disabled { opacity: 0.5; cursor: wait; }

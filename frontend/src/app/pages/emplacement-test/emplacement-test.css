@@ -302,6 +302,7 @@
 [data-type='bobine'], [data-niveau-type='bobine'] { --type: var(--rouge); --type-fond: #fdecec; }
 [data-type='cosse'], [data-niveau-type='cosse'] { --type: var(--bleu); --type-fond: #e6f1fb; }
 [data-type='connecteur'], [data-niveau-type='connecteur'] { --type: var(--bleu-logo); --type-fond: #eceef8; }
+[data-type='carton_cosse'], [data-niveau-type='carton_cosse'] { --type: #8a5a1c; --type-fond: #f6ead8; }
 
 .regle-niveaux { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
 .regle-niveaux span { padding: 3px 10px; font-size: 13px; font-weight: 600; color: var(--type); background: var(--type-fond); border-radius: 999px; }

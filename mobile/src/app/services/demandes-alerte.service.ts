@@ -35,7 +35,7 @@ export class DemandesAlerteService {
     effect(() => {
       const role = this.auth.session()?.utilisateur.role;
       clearInterval(this.minuterie);
-      if (!role || role === 'filiste') {
+      if (!role || role === 'filiste' || role === 'gestion_stock') {
         this.enAttente.set(0);
         this.nouvelles.set([]);
         return;

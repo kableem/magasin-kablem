@@ -32,8 +32,9 @@
 
 <p class="regle-niveaux">
   Rangement : <span data-type="bobine">Bobines → niveau 0</span>
-  <span data-type="cosse">Cosses séparées → niveaux 1 et 2 (1 à 3 du bloc E)</span>
-  <span data-type="connecteur">Connecteurs et palettes de cartons de cosses neufs → niveaux 3 et 4 (4 et 5 du bloc E)</span>
+  <span data-type="cosse">Cosses séparées → niveaux 1 et 2 des blocs C, D, E, G (1 à 3 du bloc E)</span>
+  <span data-type="carton_cosse">Palettes de cartons de cosses → niveau 1 des blocs A, B et F</span>
+  <span data-type="connecteur">Connecteurs → niveaux 3 et 4 (4 et 5 du bloc E)</span>
 </p>
 
 @if (nbTampon()) {
@@ -108,6 +109,9 @@
           <th class="droite" title="Pièces des colis, lues sur les tickets à la réception (visibilité seulement)">Quantité (pièces)</th>
           <th>Date de réception</th>
           <th>Emplacement</th>
+          @if (estAdministrateur()) {
+            <th></th>
+          }
         </tr>
       </thead>
       <tbody>
@@ -152,6 +156,12 @@
                 <small class="carton-ligne">carton n° {{ l.carton_numero }}</small>
               }
             </td>
+            @if (estAdministrateur()) {
+              <!-- administrateur : supprimer la ligne du stock, directement -->
+              <td class="col-supprimer">
+                <button type="button" class="btn-supprimer" [disabled]="suppression() === l.id" (click)="supprimerLigne(l)" title="Supprimer cette ligne du stock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg></button>
+              </td>
+            }
           </tr>
         } @empty {
           <tr>
@@ -182,7 +192,7 @@
                 —
               }
             </td>
-            <td colspan="2"></td>
+            <td [attr.colspan]="estAdministrateur() ? 3 : 2"></td>
           </tr>
         </tfoot>
       }
@@ -226,7 +236,7 @@
           }
         </datalist>
         <small>
-          {{ libelle(l) }} : {{ libelleNiveaux[l.type] }} ·
+          {{ libelle(l) }} : {{ libelleNiveaux[typeAttendu(l)] }} ·
           @if (l.type === 'connecteur') {
             {{ l.quantite }} carton(s) · une seule référence et un seul lot par emplacement ·
           } @else {

@@ -2,7 +2,8 @@
 import { codeDuNumero, estCodeValide } from './plan';
 
 // filiste (migration 048) : la production, sur le mobile seulement ; il demande du matériel au magasin
-export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste';
+// gestion_stock (migration 052) : compte séparé pour scanner le stock réel du magasin (session Gestion de stock)
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock';
 
 export interface Utilisateur {
   id: number;
@@ -22,6 +23,7 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   chef_magasin: 'Chef de magasin',
   magasinier: 'Magasinier',
   filiste: 'Filiste',
+  gestion_stock: 'Gestion de stock',
 };
 
 // Demande de matériel du filiste (migration 048)
@@ -170,6 +172,7 @@ export interface LignePreparation {
   pieces?: number | null; // pièces de ces colis (visibilité), null si inconnues
   pieces_approx?: boolean;
   hors_fifo?: boolean; // pris par l'administrateur à la place du produit proposé par le FIFO
+  wip?: boolean; // bobine WIP P1 (niveau 0 des blocs E à G) : sortie avant le FIFO
 }
 
 export interface PreparationExport {

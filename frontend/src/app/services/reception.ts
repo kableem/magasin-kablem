@@ -728,7 +728,7 @@ export interface MotifChangement {
   motif: MotifDeplacement | '';
   commentaire: string;
 }
-export type OrigineMouvement = 'deplacement' | 'plan_import' | 'automatique' | 'regroupement' | 'inventaire' | 'suppression_import';
+export type OrigineMouvement = 'deplacement' | 'plan_import' | 'automatique' | 'regroupement' | 'inventaire' | 'suppression_import' | 'retour_wip';
 export const ORIGINES_MOUVEMENT: Record<OrigineMouvement, string> = {
   deplacement: 'Déplacement',
   plan_import: "Plan d'import modifié",
@@ -736,6 +736,7 @@ export const ORIGINES_MOUVEMENT: Record<OrigineMouvement, string> = {
   inventaire: 'Inventaire',
   automatique: 'Automatique',
   suppression_import: "Suppression d'un import",
+  retour_wip: 'Retour WIP P1',
 };
 
 // Suppression d'un import par l'administrateur : ce qui sera effacé

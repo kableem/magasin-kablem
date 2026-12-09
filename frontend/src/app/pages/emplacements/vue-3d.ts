@@ -15,7 +15,7 @@ import {
 import type * as T from 'three';
 import type { OrbitControls as TOrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LigneStock } from '../../services/reception';
-import { BLOCS, Bloc, EMPLACEMENTS_BLOQUES, Emplacement, emplacementTampon, estBloque, estBobineWip } from './plan-magasin';
+import { BLOCS, Bloc, EMPLACEMENTS_BLOQUES, Emplacement, emplacementTampon, estBloque, estBobineWip, estNonUtilise, raisonBlocage } from './plan-magasin';
 
 // ---------- Dimensions du magasin (en mètres, approximatives) ----------
 const BAIE = 1.3; // largeur d'un emplacement (1 palette)
@@ -38,7 +38,8 @@ const COULEURS = {
   mur: 0xeef0f4,
   survol: 0x0c71c3,
   selection: 0xe02222,
-  wip: 0xf0a23a, // niveau 0 des blocs E à H : stockage des bobines WIP (non géré)
+  wip: 0xf0a23a, // niveau 0 des blocs E à G : bobines WIP P1
+  nonUtilise: 0x9aa3b5, // bloc H : pas utilisé pour le moment
   bloque: 0xd42020, // on n'y pose rien
 };
 
@@ -84,7 +85,8 @@ interface Case {
         <span><i class="bobine"></i>Bobine</span>
         <span><i class="cosse"></i>Cosse</span>
         <span><i class="connecteur"></i>Connecteur</span>
-        <span title="Niveau 0 des blocs E à H : bobines WIP (retours incomplets de la production), non gérées par l'application"><i class="wip"></i>Bobines WIP (non géré)</span>
+        <span title="Niveau 0 des blocs E, F et G : bobines WIP P1 (retours de la production), toujours sorties en premier"><i class="wip"></i>Bobines WIP P1</span>
+        <span title="Bloc H : pas encore utilisé par l'application"><i class="non-utilise"></i>Non utilisé</span>
         <span title="On n'y pose rien"><i class="bloque"></i>Bloqué</span>
         <button type="button" (click)="vueGenerale()">Vue générale</button>
       </div>
@@ -146,6 +148,7 @@ interface Case {
     .legende i { width: 14px; height: 14px; border-radius: 3px; }
     .legende .bobine { background: #34459a; border-radius: 50%; }
     .legende .wip { background: #f0a23a; }
+    .legende .non-utilise { background: #9aa3b5; }
     .legende .bloque { background: repeating-linear-gradient(45deg, #d42020 0 3px, #fff 3px 6px); }
     .legende .cosse { background: #b98f58; border-radius: 50%; }
     .legende .connecteur { background: #c9a26b; }
@@ -326,6 +329,7 @@ export class Vue3d implements AfterViewInit, OnDestroy {
     // Niveau 0 non géré : bobines WIP (orange au sol), emplacement bloqué (rouge)
     const solGeo = new THREE.BoxGeometry(BAIE * 0.94, 0.03, PROFONDEUR * 0.94);
     const matWip = this.retenir(new THREE.MeshLambertMaterial({ color: COULEURS.wip, transparent: true, opacity: 0.75 }));
+    const matNonUtilise = this.retenir(new THREE.MeshLambertMaterial({ color: COULEURS.nonUtilise, transparent: true, opacity: 0.8 }));
     const matBloque = this.retenir(new THREE.MeshLambertMaterial({ color: COULEURS.bloque, transparent: true, opacity: 0.85 }));
 
     for (const bloc of blocs) {
@@ -356,8 +360,10 @@ export class Vue3d implements AfterViewInit, OnDestroy {
         const zCentre = (zAvant + zArriere) / 2;
 
         // Places qui n'existent pas dans le magasin (bloquées au-dessus du sol, ex. près du bureau) : pas dessinées
-        const absente = (niveau: number, p: number) =>
-          niveau >= bloc.nbNiveaux || f.niveaux.find((x) => x.niveau === niveau)?.emplacements.some((e) => e.position === p && niveau > 0 && estBloque(e));
+        // rang = position du niveau dans le rack (bloc A : niveaux 0, 1, 3, 4 → rangs 0 à 3, sans trou)
+        const rang = (niveau: number) => bloc.niveaux.indexOf(niveau);
+        const absente = (r: number, p: number) =>
+          r >= bloc.nbNiveaux || f.niveaux.find((x) => x.niveau === bloc.niveaux[r])?.emplacements.some((e) => e.position === p && r > 0 && EMPLACEMENTS_BLOQUES.has(e.code));
         // Lisses bleues : une lisse basse au sol, puis une par niveau (+ le haut). La lisse du niveau k porte le
         // niveau k et ferme le niveau k - 1 : elle manque seulement là où ces deux niveaux n'existent pas.
         const hauteursLisses = [0.15, ...Array.from({ length: bloc.nbNiveaux }, (_, i) => (i + 1) * NIVEAU)];
@@ -378,15 +384,15 @@ export class Vue3d implements AfterViewInit, OnDestroy {
 
         for (const n of f.niveaux) {
           n.emplacements.forEach((e) => {
-            if (absente(n.niveau, e.position)) return; // n'existe pas dans le magasin
+            if (absente(rang(n.niveau), e.position)) return; // n'existe pas dans le magasin
             const x = (e.position + 0.5) * BAIE; // position 0 = contre le mur du fond
-            const yBase = n.niveau === 0 ? 0 : n.niveau * NIVEAU + 0.06;
+            const yBase = n.niveau === 0 ? 0 : rang(n.niveau) * NIVEAU + 0.06;
             const centre = new THREE.Vector3(x, yBase + NIVEAU * 0.45, zCentre);
             this.cases.set(e.code, { emplacement: e, centre, normale });
-            if (estBobineWip(e) || (estBloque(e) && n.niveau === 0)) {
-              const tapis = new THREE.Mesh(solGeo, estBloque(e) ? matBloque : matWip);
+            if (estBobineWip(e) || estNonUtilise(e) || (estBloque(e) && n.niveau === 0)) {
+              const tapis = new THREE.Mesh(solGeo, estNonUtilise(e) ? matNonUtilise : estBloque(e) ? matBloque : matWip);
               // à la hauteur de son niveau (sol pour le niveau 0) : 0332, au sol à côté de 0331, n'est pas bloqué
-              tapis.position.set(x, n.niveau === 0 ? 0.02 : n.niveau * NIVEAU + 0.1, zCentre);
+              tapis.position.set(x, n.niveau === 0 ? 0.02 : rang(n.niveau) * NIVEAU + 0.1, zCentre);
               groupe.add(tapis);
             }
 
@@ -400,7 +406,7 @@ export class Vue3d implements AfterViewInit, OnDestroy {
 
             // Étiquette jaune avec le code, sur la lisse avant
             if (this.seulementNumeros() && !this.numeros().has(e.code)) return;
-            const yLisse = n.niveau === 0 ? 0.15 : n.niveau * NIVEAU;
+            const yLisse = n.niveau === 0 ? 0.15 : rang(n.niveau) * NIVEAU;
             const etiquette = this.etiquette(this.numeros().get(e.code) ?? e.code, 0.62, 0.2);
             etiquette.position.set(x, yLisse, zAvant + normale * 0.04);
             etiquette.rotation.y = normale === 1 ? 0 : Math.PI;
@@ -864,10 +870,10 @@ export class Vue3d implements AfterViewInit, OnDestroy {
                   x: ev.clientX - rect.left,
                   y: ev.clientY - rect.top,
                   code: this.numeros().has(code) ? `${this.numeros().get(code)} · ${code}` : code,
-                  contenu: EMPLACEMENTS_BLOQUES.has(code)
-                    ? `Bloqué : ${EMPLACEMENTS_BLOQUES.get(code)}`
+                  contenu: raisonBlocage(code)
+                    ? `Bloqué : ${raisonBlocage(code)}`
                     : !contenu.length && c && estBobineWip(c.emplacement)
-                      ? 'Stockage des bobines WIP (non géré par l’application)'
+                      ? 'Bobines WIP P1 (vide)'
                       : contenu.length
                     ? contenu.length > 1 || (contenu[0].quantite ?? 1) > 1
                       ? `${contenu.reduce((s, l) => s + (l.quantite ?? 1), 0)} × ${[...new Set(contenu.map((l) => l.reference))].join(', ')}`

@@ -3,7 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
 // filiste (2026-12-03) : la production, sur le mobile seulement (demandes de matériel au magasin)
-export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste';
+// gestion_stock (2026-12-09) : compte séparé, mobile seulement, pour scanner le stock réel du magasin (plusieurs téléphones à la fois)
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock';
 
 export interface Utilisateur {
   id?: number;
@@ -23,6 +24,7 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   chef_magasin: 'Chef de magasin',
   magasinier: 'Magasinier',
   filiste: 'Filiste',
+  gestion_stock: 'Gestion de stock',
 };
 
 @Injectable({ providedIn: 'root' })

@@ -108,6 +108,9 @@ export const connecteGuard: CanActivateFn = (_route, etat) => {
     // le filiste n'a que ses demandes de matériel ; les autres rôles n'ont pas cette page
     const page = etat.url.split('?')[0];
     if (s.utilisateur.role === 'filiste') return page === '/demande' ? true : inject(Router).createUrlTree(['/demande']);
+    // compte « gestion de stock » : sa seule page ; elle sert aussi à l'administrateur (pas au chef ni au magasinier)
+    if (s.utilisateur.role === 'gestion_stock') return page === '/gestion-stock' ? true : inject(Router).createUrlTree(['/gestion-stock']);
+    if (page === '/gestion-stock' && s.utilisateur.role !== 'admin') return inject(Router).createUrlTree(['/menu']);
     return page === '/demande' ? inject(Router).createUrlTree(['/menu']) : true;
   }
   return inject(Router).createUrlTree(['/connexion'], { queryParams: etat.url && etat.url !== '/' ? { retour: etat.url } : {} });

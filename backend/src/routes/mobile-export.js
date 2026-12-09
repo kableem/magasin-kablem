@@ -16,6 +16,7 @@ const express = require('express');
 const { piecesParLigne, piecesDe } = require('../pieces');
 const db = require('../db');
 const R = require('../rangement');
+const { estPlaceWip } = require('../plan');
 const { lignesEnStock } = require('./stock');
 const { capaciteTampon } = require('../parametres');
 const { estGestionnaire } = require('../middleware/auth');
@@ -62,7 +63,7 @@ async function chargerPreparation(connexion, id, verrou = false) {
   const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
   const prelevements = lignes.map((l) => {
     const pc = piecesDe(infos.get(l.reception_id), l.quantite);
-    return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
+    return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, wip: estPlaceWip(l.emplacement), pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
   });
   return {
     ...p,
@@ -459,7 +460,7 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     const attendus = [...new Set(ici.map((l) => l.lot))].join(' ou ');
     const message = ticket.reference !== p.reference
       ? `Mauvais produit : ${ticket.reference} au lieu de ${p.reference}. En ${code(scanne)}, prenez ${p.reference} lot ${attendus}.`
-      : `FIFO : le lot ${ticket.lot} n'est pas celui à sortir. En ${code(scanne)}, prenez le lot ${attendus} (le plus ancien).`;
+      : `FIFO : le lot ${ticket.lot} n'est pas celui à sortir. En ${code(scanne)}, prenez le lot ${attendus} (${estPlaceWip(scanne) ? 'bobine WIP P1 : elle sort en premier' : 'le plus ancien'}).`;
     return repondre('mauvais_produit', { ...donneesScan, message });
   }
 

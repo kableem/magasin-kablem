@@ -1,7 +1,8 @@
 // « Ranger le magasin » : déplacer des cartons de cosses (décision du 2026-11-12).
 // Le magasinier fait ce qu'il veut avec les cartons neufs du haut : il scanne l'étiquette d'un ou de plusieurs
 // cartons (où qu'ils soient), puis UNE fois l'emplacement d'arrivée :
-//   - en haut (niveaux 3-4, 4-5 du bloc E) ou en zone tampon, jamais aux niveaux des cosses séparées ;
+//   - cartons de cosses : niveau 1 des blocs A, B et F (2026-12-09) ; cartons de connecteurs : en haut (niveaux 3-4,
+//     4-5 du bloc E) ; ou en zone tampon ; jamais aux places des cosses séparées ;
 //   - une palette de cartons déjà posée là : les cartons s'y ajoutent (références, lots, imports mélangés acceptés,
 //     sans limite) ; un emplacement vide : les cartons forment une nouvelle palette (n° suivant de l'import) ;
 //   - jamais sur des connecteurs, des cosses séparées ou un emplacement réservé (1 emplacement = 1 palette).
@@ -130,10 +131,14 @@ async function etatConnecteur(connexion, k) {
 
 // L'arrivée peut-elle recevoir des cartons ? { refus } ou { palette } (palette déjà posée là, ou null : emplacement vide)
 async function arriveePourCartons(connexion, vers, famille = 'cosse') {
-  if (!R.estTampon(vers) && R.typeEmplacement(vers) !== 'connecteur') {
-    const quoi = R.typeEmplacement(vers) === 'cosse' ? 'les niveaux 1 et 2 sont pour les cosses séparées'
-      : R.typeEmplacement(vers) === 'bloque' ? `${vers} est bloqué` : 'c\'est un emplacement de bobines';
-    return { refus: `Un carton neuf se range en haut (niveaux 3 et 4, 4 et 5 du bloc E) ou en zone tampon, pas en ${vers} : ${quoi}.` };
+  const attendu = famille === 'connecteur' ? 'connecteur' : 'carton_cosse';
+  const typeVers = R.typeEmplacement(vers);
+  if (!R.estTampon(vers) && typeVers !== attendu) {
+    const quoi = { cosse: 'c\'est une place de cosses séparées', carton_cosse: 'le niveau 1 des blocs A, B et F est réservé aux cartons de cosses',
+      connecteur: 'c\'est une place de connecteurs', bloque: `${vers} est bloqué` }[typeVers] ?? 'c\'est un emplacement de bobines';
+    const ou = famille === 'connecteur' ? 'Un carton de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)'
+      : 'Un carton de cosses se range au niveau 1 des blocs A, B et F';
+    return { refus: `${ou} ou en zone tampon, pas en ${vers} : ${quoi}.` };
   }
   const ici = (await occupation(connexion, true)).filter((l) => l.emplacement === vers && Number(l.quantite) > 0);
   if (ici.some((l) => l.reserve)) return { refus: `${vers} est réservé pour un import : posez les cartons ailleurs.` };

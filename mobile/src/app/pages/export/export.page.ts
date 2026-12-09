@@ -245,6 +245,10 @@ import {
                 <span class="detail">
                   <b class="mono">lot {{ l.lot }}</b>
                   <small>reçu le {{ l.date_reception | date: 'dd/MM/yyyy' }}</small>
+                  @if (l.wip) {
+                    <!-- bobine WIP P1 (niveau 0 des blocs E à G) : toujours sortie en premier -->
+                    <small class="wip">WIP P1 · en premier</small>
+                  }
                   @if (l.hors_fifo) {
                     <small class="hors-fifo">hors FIFO</small>
                   }
@@ -414,6 +418,7 @@ import {
     .qte { font-size: 20px; font-weight: 900; color: var(--k-nuit); }
     .partiel { font-size: 15px; color: var(--k-rouge); }
     .libre { margin: -4px 0 10px; font-size: 13.5px; line-height: 1.4; color: var(--k-gris); }
+    .detail .wip { align-self: flex-start; margin-top: 3px; padding: 1px 8px; font-weight: 800; color: #fff; background: #e07b00; border-radius: 999px; }
     .detail .hors-fifo { align-self: flex-start; margin-top: 3px; padding: 1px 8px; font-weight: 800; color: #8a4b00; background: #fff1d6; border-radius: 999px; }
     app-resultat { margin: 14px 0; }
     .resume + .k-etapes, .resume + app-resultat { margin-top: 14px; }

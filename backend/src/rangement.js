@@ -26,15 +26,26 @@
 //  - Connecteurs : règles 1 et 5 d'abord au niveau 3, puis aux niveaux de l'élévateur (4, et 5 du bloc E)
 //    seulement si aucune place ne convient au niveau 3 ; ensuite zone tampon.
 
-const { TOUS, lireCode, typeEmplacement, EMPLACEMENTS_BLOQUES } = require('./plan');
+const { TOUS, lireCode, typeEmplacement, EMPLACEMENTS_BLOQUES, estPlaceWip } = require('./plan');
 
 // Niveaux de chaque type (bloc E : le niveau 3 est aussi pour les cosses)
-const NIVEAUX_PAR_TYPE = { bobine: [0], cosse: [1, 2, 3], connecteur: [3, 4, 5] }; // 5 : bloc E seulement
-const LIBELLE_NIVEAUX = { bobine: 'niveau 0', cosse: 'niveaux 1 et 2 (et 3 du bloc E)', connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E)' };
+// carton_cosse : palettes de cartons de cosses, niveau 1 des blocs A, B et F seulement (décision du 2026-12-09)
+const NIVEAUX_PAR_TYPE = { bobine: [0], cosse: [1, 2, 3], carton_cosse: [1], connecteur: [3, 4, 5] }; // 5 : bloc E seulement
+const LIBELLE_NIVEAUX = {
+  bobine: 'niveau 0',
+  cosse: 'niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E)',
+  carton_cosse: 'niveau 1 des blocs A, B et F',
+  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E)',
+};
 // Une palette de cartons de cosses se range en haut, avec les connecteurs ; une cosse séparée en bas
-const typeAttendu = (l) => (l.type === 'cosse' && l.palette_cosses_id ? 'connecteur' : l.type);
+const typeAttendu = (l) => (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type);
 // « se range au niveau 0 », « se range aux niveaux 1 et 2 »
-const AU_NIVEAU = { bobine: 'au niveau 0', cosse: 'aux niveaux 1 et 2 (et 3 du bloc E)', connecteur: 'aux niveaux 3 et 4 (4 et 5 du bloc E)' };
+const AU_NIVEAU = {
+  bobine: 'au niveau 0',
+  cosse: 'aux niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E)',
+  carton_cosse: 'au niveau 1 des blocs A, B et F',
+  connecteur: 'aux niveaux 3 et 4 (4 et 5 du bloc E)',
+};
 const BOBINES_PAR_PALETTE = { grande: 1, moyenne: 2, petite: 6 };
 const COSSES_PAR_PALETTE = 10; // cosses plates
 const COSSES_AXIALES_PAR_PALETTE = 3; // cosses axiales (petites) : sur la même palette que les plates, comptées à part
@@ -108,7 +119,7 @@ function emplacementsCosses() {
   );
 }
 
-// Niveaux du haut (connecteurs, palettes de cartons de cosses) : le niveau 3 d'abord, puis l'élévateur (4, et 5 du bloc E)
+// Niveaux du haut (connecteurs et palettes de connecteurs) : le niveau 3 d'abord, puis l'élévateur (4, et 5 du bloc E)
 function emplacementsHaut() {
   return [...emplacementsParProximite(3, 'connecteur'), ...emplacementsParProximite(4, 'connecteur'), ...emplacementsParProximite(5, 'connecteur')];
 }
@@ -245,7 +256,7 @@ function choisirEmplacement(unite, contenu, capaciteTampon) {
   const passes =
     typeAttendu(unite) === 'connecteur'
       ? [emplacementsParProximite(3, 'connecteur'), [...emplacementsParProximite(4, 'connecteur'), ...emplacementsParProximite(5, 'connecteur')]]
-      : [emplacementsDuType(unite.type)];
+      : [emplacementsDuType(typeAttendu(unite))];
   for (const candidats of passes) {
     const choix = chercherEnRayon(unite, contenu, candidats);
     if (choix) return choix;
@@ -326,11 +337,11 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon) {
       return `On ne pose rien en ${emplacement} : ${EMPLACEMENTS_BLOQUES.get(emplacement)}`;
     }
     if (e && typeEmplacement(emplacement) === 'bobine_wip') {
-      return `${emplacement} (bloc ${e.bloc}, niveau 0) sert au stockage des bobines WIP : les bobines des imports vont dans les blocs A à D`;
+      return `${emplacement} (bloc ${e.bloc}, niveau 0) sert aux bobines WIP P1 : les bobines des imports vont dans les blocs A à D`;
     }
     if (e && typeEmplacement(emplacement) !== typeAttendu(ligne)) {
       if (ligne.type === 'cosse' && ligne.palette_cosses_id) {
-        return `Une palette de cartons de cosses se range en haut (${LIBELLE_NIVEAUX.connecteur}), pas en ${emplacement}`;
+        return `Une palette de cartons de cosses se range ${AU_NIVEAU.carton_cosse}, pas en ${emplacement}`;
       }
       if (ligne.type === 'cosse') return `Les cosses séparées se rangent ${AU_NIVEAU.cosse}, pas en ${emplacement}`;
       return `${ligne.reference} (${ligne.type}) se range ${AU_NIVEAU[ligne.type]}, pas en ${emplacement}`;
@@ -369,10 +380,13 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon) {
 //      zone tampon (libère le tampon), puis la palette la moins remplie, toutes références comprises
 //      (elle se vide et libère sa place), puis l'emplacement le plus proche de la porte.
 // remplissage : emplacement -> nombre total de produits sur la palette.
+// Bobines WIP P1 (niveau 0 des blocs E à G) : toujours en premier, avant le FIFO des autres emplacements
 function ordreSortie(a, b, remplissage = new Map()) {
   const groupe = (l) => (!l.emplacement ? 0 : estTampon(l.emplacement) ? 1 : 2);
   const plein = (l) => remplissage.get(l.emplacement) ?? l.quantite;
+  const wip = (l) => (l.emplacement && estPlaceWip(l.emplacement) ? 0 : 1);
   return (
+    wip(a) - wip(b) ||
     comparerLots(a.lot, b.lot) ||
     ((a.date_reception || '') < (b.date_reception || '') ? -1 : (a.date_reception || '') > (b.date_reception || '') ? 1 : 0) ||
     // même lot, même date : les cosses séparées d'abord (on n'ouvre un carton neuf que s'il le faut)

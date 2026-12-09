@@ -25,6 +25,9 @@ router.post('/login', async (req, res, next) => {
     if (utilisateur.role === 'filiste' && req.body.appareil !== 'mobile') {
       return res.status(403).json({ message: "Compte filiste : connectez-vous sur l'application mobile (demandes de matériel)." });
     }
+    if (utilisateur.role === 'gestion_stock' && req.body.appareil !== 'mobile') {
+      return res.status(403).json({ message: "Compte gestion de stock : connectez-vous sur l'application mobile." });
+    }
 
     await db.query('UPDATE utilisateurs SET derniere_connexion = NOW() WHERE id = ?', [utilisateur.id]);
 
@@ -36,7 +39,8 @@ router.post('/login', async (req, res, next) => {
       role: utilisateur.role,
     };
     // Téléphone (appareil = 'mobile') : un seul à la fois par compte ; refusé si le compte est déjà connecté sur un téléphone
-    const sm = req.body.appareil === 'mobile' ? await S.ouvrir(utilisateur.id) : null;
+    // sauf le compte « gestion de stock » : plusieurs personnes l'ouvrent en même temps pour scanner le magasin
+    const sm = req.body.appareil === 'mobile' && utilisateur.role !== 'gestion_stock' ? await S.ouvrir(utilisateur.id) : null;
     const token = jwt.sign(sm ? { ...profil, sm } : profil, process.env.JWT_SECRET, {
       expiresIn: process.env.JWT_EXPIRES_IN || '8h',
     });

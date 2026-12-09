@@ -15,6 +15,7 @@ const { capaciteTampon } = require('../parametres');
 const { enregistrerMouvements } = require('../historique');
 const { typesDuCatalogue, normaliserReference } = require('../articles');
 const { lireTicket, lireEmplacement } = require('../ticket');
+const { EMPLACEMENTS_BLOQUES } = require('../plan');
 
 const router = express.Router();
 const refus = (status, message) => Object.assign(new Error(message), { status });
@@ -91,9 +92,14 @@ router.post('/emplacements/:code', async (req, res, next) => {
       throw refus(400, `Référence(s) absente(s) du catalogue Articles : ${inconnues.join(', ')}. Ajoutez-les dans la page Articles.`);
     }
     const typePlace = R.typeEmplacement(code);
-    const mauvaisNiveau = tickets.find((t) => typePlace && catalogue.get(t.reference).type !== typePlace);
+    if (typePlace === 'bloque') throw refus(409, `On ne pose rien en ${code} : ${EMPLACEMENTS_BLOQUES.get(code)}.`);
+    // niveau 0 des blocs E à G : les bobines WIP P1 (retours de la production) qui y sont déjà entrent au stock
+    // niveau 1 des blocs A, B et F : les cosses de leurs cartons
+    const typeAccepte = typePlace === 'bobine_wip' ? 'bobine' : typePlace === 'carton_cosse' ? 'cosse' : typePlace;
+    const mauvaisNiveau = tickets.find((t) => typeAccepte && catalogue.get(t.reference).type !== typeAccepte);
     if (mauvaisNiveau) {
       const type = catalogue.get(mauvaisNiveau.reference).type;
+      if (typePlace === 'bobine_wip') throw refus(409, `${code} est une place de bobines WIP P1 : ${mauvaisNiveau.reference} (${type}) n'y va pas.`);
       throw refus(409, `${mauvaisNiveau.reference} (${type}) se range ${R.AU_NIVEAU[type]}, pas en ${code}.`);
     }
 

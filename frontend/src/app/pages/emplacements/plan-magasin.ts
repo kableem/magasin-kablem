@@ -35,7 +35,8 @@ export interface Bloc {
   contreMur: boolean;
   nbEmplacements: number; // emplacements par niveau d'une façade
   niveauxCosses: number[]; // niveaux réservés aux cosses dans ce bloc
-  nbNiveaux: number; // 5 (0 à 4), 6 pour le bloc E
+  nbNiveaux: number; // nombre de niveaux : 5 (0 à 4), 6 pour le bloc E, 4 pour le bloc A (0, 1, 3, 4)
+  niveaux: number[]; // niveaux qui existent, du bas vers le haut
   facades: Facade[];
 }
 
@@ -48,16 +49,17 @@ export interface DefinitionBloc {
   emplacements?: number; // par niveau d'une façade (11 par défaut)
   niveauxCosses?: number[]; // niveaux 1 et 2 par défaut
   nbNiveaux?: number; // 5 par défaut (0 à 4)
+  niveauxAbsents?: number[]; // niveaux retirés du rack (bloc A : 2)
 }
 
 const DEFINITION_BLOCS: DefinitionBloc[] = [
-  { lettre: 'A', nbFacades: 1 },
-  { lettre: 'B', nbFacades: 2 },
+  { lettre: 'A', nbFacades: 1, niveauxAbsents: [2] }, // pas de niveau 2 (0023 à 0033 retirées le 2026-12-09) : 4 niveaux
+  { lettre: 'B', nbFacades: 2, niveauxAbsents: [2] }, // pas de niveau 2 (0078-0088, 0133-0143 retirées le 2026-12-09) : 4 niveaux
   { lettre: 'C', nbFacades: 2 },
   { lettre: 'D', nbFacades: 2 },
   { lettre: 'E', nbFacades: 2, emplacements: 14, niveauxCosses: [1, 2, 3], nbNiveaux: 6 }, // un niveau de plus : 4 et 5 = connecteurs
-  { lettre: 'F', nbFacades: 2, emplacements: 17 },
-  { lettre: 'G', nbFacades: 2 },
+  { lettre: 'F', nbFacades: 2, emplacements: 17, niveauxAbsents: [2] }, // pas de niveau 2 (0774-0790, 0859-0875 retirées le 2026-12-09) : 4 niveaux
+  { lettre: 'G', nbFacades: 2, emplacements: 17 }, // 17 places par façade, comme F (2026-12-09)
   { lettre: 'H', nbFacades: 1 },
 ];
 
@@ -72,7 +74,7 @@ function numeroA(bloc: string, facade: 1 | 2, p: number, n: number): number {
   return bloc === 'D' ? p : n - 1 - p; // D : 00 contre la porte ; autres : 00 au bout ouvert
 }
 
-function construireFacade(bloc: string, numero: 1 | 2, nbFacades: number, lettres: string[], nbEmplacements: number, nbNiveaux: number): Facade {
+function construireFacade(bloc: string, numero: 1 | 2, nbFacades: number, lettres: string[], nbEmplacements: number, niveaux: number[]): Facade {
   const i = lettres.indexOf(bloc);
   // Façade 1 regarde vers le bloc suivant (côté D), façade 2 vers le bloc précédent (côté A).
   // Dernier bloc à une seule façade (contre le mur du bout, comme A) : il regarde vers le bloc précédent.
@@ -89,7 +91,7 @@ function construireFacade(bloc: string, numero: 1 | 2, nbFacades: number, lettre
     libelle: nbFacades === 1 ? 'Façade unique' : `Façade ${numero}`,
     allee,
     normale,
-    niveaux: Array.from({ length: nbNiveaux }, (_, n) => n).reverse().map((niveau) => ({
+    niveaux: [...niveaux].reverse().map((niveau) => ({
       niveau,
       emplacements: Array.from({ length: nbEmplacements }, (_, p) => {
         const n = numeroA(bloc, numero, p, nbEmplacements);
@@ -101,16 +103,20 @@ function construireFacade(bloc: string, numero: 1 | 2, nbFacades: number, lettre
 
 export function construireBlocs(definitions: DefinitionBloc[]): Bloc[] {
   const lettres = definitions.map((b) => b.lettre);
-  return definitions.map(({ lettre, nbFacades, emplacements = EMPLACEMENTS_PAR_FACADE, niveauxCosses = [1, 2], nbNiveaux = NIVEAUX.length }) => ({
-    lettre,
-    contreMur: nbFacades === 1,
-    nbEmplacements: emplacements,
-    niveauxCosses,
-    nbNiveaux,
-    facades: Array.from({ length: nbFacades }, (_, i) =>
-      construireFacade(lettre, (i + 1) as 1 | 2, nbFacades, lettres, emplacements, nbNiveaux)
-    ),
-  }));
+  return definitions.map(({ lettre, nbFacades, emplacements = EMPLACEMENTS_PAR_FACADE, niveauxCosses = [1, 2], nbNiveaux = NIVEAUX.length, niveauxAbsents = [] }) => {
+    const niveaux = Array.from({ length: nbNiveaux }, (_, n) => n).filter((n) => !niveauxAbsents.includes(n));
+    return {
+      lettre,
+      contreMur: nbFacades === 1,
+      nbEmplacements: emplacements,
+      niveauxCosses,
+      nbNiveaux: niveaux.length,
+      niveaux,
+      facades: Array.from({ length: nbFacades }, (_, i) =>
+        construireFacade(lettre, (i + 1) as 1 | 2, nbFacades, lettres, emplacements, niveaux)
+      ),
+    };
+  });
 }
 
 export function tousLesEmplacements(blocs: Bloc[]): Emplacement[] {
@@ -122,16 +128,19 @@ export const BLOCS: Bloc[] = construireBlocs(DEFINITION_BLOCS);
 export const TOUS_LES_EMPLACEMENTS: Emplacement[] = tousLesEmplacements(BLOCS);
 
 // Classement du magasin : niveaux réservés à chaque type de produit (bloc E : le niveau 3 est aussi pour les cosses)
-export const NIVEAUX_PAR_TYPE: Record<'bobine' | 'cosse' | 'connecteur', number[]> = {
+// carton_cosse : palettes de cartons de cosses, niveau 1 des blocs A, B et F seulement (décision du 2026-12-09)
+export const NIVEAUX_PAR_TYPE: Record<'bobine' | 'cosse' | 'carton_cosse' | 'connecteur', number[]> = {
   bobine: [0],
   cosse: [1, 2, 3],
+  carton_cosse: [1],
   connecteur: [3, 4, 5], // 5 : bloc E seulement
 };
 
-export const LIBELLE_NIVEAUX_TYPE: Record<'bobine' | 'cosse' | 'connecteur', string> = {
+export const LIBELLE_NIVEAUX_TYPE: Record<'bobine' | 'cosse' | 'carton_cosse' | 'connecteur', string> = {
   bobine: 'niveau 0',
-  cosse: 'niveaux 1 et 2 (1 à 3 du bloc E) : cosses séparées',
-  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E) : connecteurs et palettes de cartons de cosses neufs',
+  cosse: 'niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E) : cosses séparées',
+  carton_cosse: 'niveau 1 des blocs A, B et F : palettes de cartons de cosses',
+  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E) : connecteurs',
 };
 
 // Type de produit rangé à un niveau donné, hors bloc E (voir typeEmplacement)
@@ -139,21 +148,32 @@ export function typeDuNiveau(niveau: number): 'bobine' | 'cosse' | 'connecteur' 
   return niveau === 0 ? 'bobine' : niveau <= 2 ? 'cosse' : 'connecteur';
 }
 
-// Niveau 0 : bobines des imports dans les blocs A à D ; blocs E à H = stockage des bobines WIP (retours
-// incomplets de la production, non gérés par l'application). Emplacements bloqués : on n'y pose rien.
+// Niveau 0 : bobines des imports dans les blocs A à D ; blocs E à G = bobines WIP P1 (retours entamés de la
+// production, entrés par l'inventaire, toujours sortis en premier). Bloc H : pas utilisé pour le moment.
+// Emplacements bloqués : on n'y pose rien.
 export const BLOCS_BOBINES = ['A', 'B', 'C', 'D'];
+export const BLOCS_WIP = ['E', 'F', 'G'];
+// Niveau 1 des blocs A, B et F : réservé aux palettes de cartons de cosses
+export const BLOCS_CARTONS_COSSES = ['A', 'B', 'F'];
+export const RAISON_BLOC_H = "bloc H : pas encore utilisé par l'application";
 export const EMPLACEMENTS_BLOQUES = new Map<string, string>([
   ['D000', 'près du bureau : obstacle, on ne peut pas y poser de bobine'],
   ...['D300', 'D301', 'D400', 'D401'].map((c): [string, string] => [c, 'près du bureau : pas de place pour les connecteurs aux niveaux 3 et 4']),
 ]);
-export const estBobineWip = (e: Emplacement): boolean => e.niveau === 0 && !BLOCS_BOBINES.includes(e.bloc);
-export const estBloque = (e: Emplacement): boolean => EMPLACEMENTS_BLOQUES.has(e.code);
+export const estBobineWip = (e: Emplacement): boolean => e.niveau === 0 && BLOCS_WIP.includes(e.bloc);
+export const estNonUtilise = (e: Emplacement): boolean => e.bloc === 'H';
+export const estBloque = (e: Emplacement): boolean => EMPLACEMENTS_BLOQUES.has(e.code) || estNonUtilise(e);
+// Pourquoi on n'y pose rien
+export const raisonBlocage = (code: string): string | undefined =>
+  EMPLACEMENTS_BLOQUES.get(code) ?? (/^H\d{3}$/.test(code) ? RAISON_BLOC_H : undefined);
 
 // Type de produit rangé à cet emplacement (bloc E : le niveau 3 est pour les cosses)
-// bobine_wip : niveau 0 des blocs E à H (bobines WIP, non géré) ; bloque : on n'y pose rien
-export function typeEmplacement(e: Emplacement): 'bobine' | 'cosse' | 'connecteur' | 'bobine_wip' | 'bloque' {
+// bobine_wip : niveau 0 des blocs E à G (bobines WIP P1) ; carton_cosse : niveau 1 des blocs A, B et F (palettes de
+// cartons de cosses) ; bloque : on n'y pose rien (dont tout le bloc H)
+export function typeEmplacement(e: Emplacement): 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur' | 'bobine_wip' | 'bloque' {
   if (estBloque(e)) return 'bloque';
   if (e.niveau === 0) return estBobineWip(e) ? 'bobine_wip' : 'bobine';
+  if (e.niveau === 1 && BLOCS_CARTONS_COSSES.includes(e.bloc)) return 'carton_cosse';
   return BLOCS.find((b) => b.lettre === e.bloc)?.niveauxCosses.includes(e.niveau) ? 'cosse' : 'connecteur';
 }
 
@@ -194,19 +214,22 @@ function lettres(premiere: string, derniere: string): string[] {
 
 // bloc-façade de l'application → niveau → numéros, du mur du fond au bout ouvert
 const NUMEROTATION: Record<string, Record<number, string[]>> = {
-  'A-1': { 0: suite(1, 11), 1: suite(12, 22), 2: suite(23, 33), 3: suite(34, 44), 4: suite(45, 55) },
-  'B-1': { 0: suite(111, 121), 1: suite(122, 132), 2: suite(133, 143), 3: suite(144, 154), 4: suite(155, 165) },
-  'B-2': { 0: suite(56, 66), 1: suite(67, 77), 2: suite(78, 88), 3: suite(89, 99), 4: suite(100, 110) },
+  'A-1': { 0: suite(1, 11), 1: suite(12, 22), 3: suite(34, 44), 4: suite(45, 55) }, // 0023 à 0033 : niveau 2 retiré
+  'B-1': { 0: suite(111, 121), 1: suite(122, 132), 3: suite(144, 154), 4: suite(155, 165) }, // 0133 à 0143 : niveau 2 retiré
+  'B-2': { 0: suite(56, 66), 1: suite(67, 77), 3: suite(89, 99), 4: suite(100, 110) }, // 0078 à 0088 : niveau 2 retiré
   'C-1': { 0: suite(221, 231), 1: suite(232, 242), 2: suite(243, 253), 3: suite(254, 264), 4: suite(265, 275) },
   'C-2': { 0: suite(166, 176), 1: suite(177, 187), 2: suite(188, 198), 3: suite(199, 209), 4: suite(210, 220) },
   // niveaux 3 et 4 : les 2 premières places (côté mur du fond, près du bureau) sont bloquées, sans étiquette
   'D-1': { 0: suite(331, 341), 1: suite(342, 352), 2: suite(353, 363), 3: apres(2, suite(366, 374)), 4: apres(2, suite(377, 385)) },
   'D-2': { 0: suite(276, 286), 1: suite(287, 297), 2: suite(298, 308), 3: suite(309, 319), 4: suite(320, 330) },
-  'E-2': { 1: suite(614, 627), 2: suite(628, 641), 3: lettres('A', 'N'), 4: suite(642, 655), 5: suite(656, 669) },
+  'E-2': { 0: suite(600, 613), 1: suite(614, 627), 2: suite(628, 641), 3: lettres('A', 'N'), 4: suite(642, 655), 5: suite(656, 669) },
   // Niveau 3 de la façade B : AC, AB puis Z → O (il n'y a pas d'étiquette « AA ») = 14 places
-  'E-1': { 1: suite(697, 684), 2: suite(711, 698), 3: ['AC', 'AB', ...lettres('Z', 'O')], 4: suite(725, 712), 5: suite(739, 726) },
-  'F-2': { 1: suite(773, 757), 2: suite(790, 774), 3: suite(807, 791), 4: suite(824, 808) },
-  'F-1': { 1: suite(858, 842), 2: suite(875, 859), 3: suite(892, 876), 4: suite(909, 893) },
+  'E-1': { 0: suite(683, 670), 1: suite(697, 684), 2: suite(711, 698), 3: ['AC', 'AB', ...lettres('Z', 'O')], 4: suite(725, 712), 5: suite(739, 726) },
+  'F-2': { 0: suite(756, 740), 1: suite(773, 757), 3: suite(807, 791), 4: suite(824, 808) }, // 0790 à 0774 : niveau 2 retiré
+  'F-1': { 0: suite(841, 825), 1: suite(858, 842), 3: suite(892, 876), 4: suite(909, 893) }, // 0875 à 0859 : niveau 2 retiré
+  // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
+  'G-2': { 0: suite(910, 926) },
+  'G-1': { 0: suite(1011, 995) },
 };
 
 // Code de l'application → numéro du magasin (ex. A110 → 0012)
