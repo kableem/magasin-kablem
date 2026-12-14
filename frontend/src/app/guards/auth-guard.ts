@@ -5,6 +5,8 @@ import { AuthService, peutGererMagasin } from '../services/auth';
 // Pages protégées : redirige vers /login si l'utilisateur n'est pas connecté
 export const authGuard: CanActivateFn = (route, state) => {
   const auth = inject(AuthService);
+  // rôle « inventaire » : seulement la page Inventaire
+  if (auth.connecte() && auth.utilisateur()?.role === 'inventaire' && !state.url.startsWith('/inventaire')) return inject(Router).createUrlTree(['/inventaire']);
   if (auth.connecte()) return true;
   return inject(Router).createUrlTree(['/login'], { queryParams: { retour: state.url } });
 };
@@ -21,6 +23,12 @@ export const adminGuard: CanActivateFn = () => {
   return auth.utilisateur()?.role === 'admin' ? true : inject(Router).createUrlTree(['/stock']);
 };
 
+// Inventaire : rôle « inventaire » et administrateur
+export const inventaireGuard: CanActivateFn = () => {
+  const role = inject(AuthService).utilisateur()?.role;
+  return role === 'inventaire' || role === 'admin' ? true : inject(Router).createUrlTree(['/stock']);
+};
+
 // Administrateur et chef de magasin (tableau de bord)
 export const gestionnaireGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
@@ -29,5 +37,6 @@ export const gestionnaireGuard: CanActivateFn = () => {
 
 // Page d'accueil : tableau de bord (administrateur, chef de magasin), stock (magasinier)
 export function pageAccueil(auth: AuthService): string {
+  if (auth.utilisateur()?.role === 'inventaire') return '/inventaire';
   return peutGererMagasin(auth.utilisateur()) ? '/tableau-de-bord' : '/stock';
 }

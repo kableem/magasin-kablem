@@ -16,6 +16,7 @@ const { enregistrerMouvements } = require('../historique');
 const { typesDuCatalogue, normaliserReference } = require('../articles');
 const { lireTicket, lireEmplacement } = require('../ticket');
 const { EMPLACEMENTS_BLOQUES } = require('../plan');
+const { rangementLibre } = require('../regles');
 
 const router = express.Router();
 const refus = (status, message) => Object.assign(new Error(message), { status });
@@ -92,11 +93,18 @@ router.post('/emplacements/:code', async (req, res, next) => {
       throw refus(400, `Référence(s) absente(s) du catalogue Articles : ${inconnues.join(', ')}. Ajoutez-les dans la page Articles.`);
     }
     const typePlace = R.typeEmplacement(code);
-    if (typePlace === 'bloque') throw refus(409, `On ne pose rien en ${code} : ${EMPLACEMENTS_BLOQUES.get(code)}.`);
+    // rangement libre (page Règles) : les familles cochées sont acceptées sur toute place (cosses : séparées ou en cartons)
+    const libres = await rangementLibre(connexion);
+    const estLibre = (t) => {
+      const type = catalogue.get(t.reference).type;
+      if (type === 'bobine') return false; // bobines : zones standard (niveau 0, places WIP)
+      return libres.includes(type) || (type === 'cosse' && libres.includes('carton_cosse'));
+    };
+    if (typePlace === 'bloque' && !(tickets.length && tickets.every(estLibre))) throw refus(409, `On ne pose rien en ${code} : ${EMPLACEMENTS_BLOQUES.get(code)}.`);
     // niveau 0 des blocs E à G : les bobines WIP P1 (retours de la production) qui y sont déjà entrent au stock
     // niveau 1 des blocs A, B et F : les cosses de leurs cartons
     const typeAccepte = typePlace === 'bobine_wip' ? 'bobine' : typePlace === 'carton_cosse' ? 'cosse' : typePlace;
-    const mauvaisNiveau = tickets.find((t) => typeAccepte && catalogue.get(t.reference).type !== typeAccepte);
+    const mauvaisNiveau = tickets.find((t) => typeAccepte && typeAccepte !== 'bloque' && !estLibre(t) && catalogue.get(t.reference).type !== typeAccepte);
     if (mauvaisNiveau) {
       const type = catalogue.get(mauvaisNiveau.reference).type;
       if (typePlace === 'bobine_wip') throw refus(409, `${code} est une place de bobines WIP P1 : ${mauvaisNiveau.reference} (${type}) n'y va pas.`);

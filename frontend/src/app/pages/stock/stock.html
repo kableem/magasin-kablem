@@ -23,6 +23,16 @@
         {{ rangement() ? 'Rangement…' : 'Ranger automatiquement (' + nbSansEmplacement() + ')' }}
       </button>
     }
+    @if (peutImporterStock()) {
+      <button type="button" class="btn btn-secondaire btn-vider" [disabled]="!totalProduits()" (click)="viderOuvert.set(true); texteVider = ''" title="Retirer tout le stock de l'application (avant d'importer le fichier catégorie par catégorie)">
+        <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg>
+        Vider tout le stock
+      </button>
+      <button type="button" class="btn btn-secondaire" (click)="importStockOuvert.set(true)" title="Importer le fichier Excel du magasin (feuille GEST) : tout le fichier ou une catégorie à la fois">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8 17l2.5-3.2L8 10.6h1.9l1.6 2.1 1.6-2.1H15l-2.5 3.2L15 17h-1.9l-1.6-2.1L9.9 17H8z" /></svg>
+        Importer le stock (Excel)
+      </button>
+    }
   <a class="btn btn-principal" routerLink="/import">
     <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" /></svg>
     Imports
@@ -121,7 +131,7 @@
             <td><span class="badge-type" [attr.data-type]="l.type">{{ libelle(l) }}</span></td>
             <td class="code">{{ l.lot }}</td>
             <td class="droite"><strong>{{ nombre(l.quantite) }}</strong></td>
-            <td class="droite pieces" [class.inconnu]="l.pieces === null || l.pieces === undefined" [title]="l.pieces_approx ? 'Estimé : les colis de ce lot n’ont pas tous la même quantité' : ''">{{ pieces(l) }}</td>
+            <td class="droite pieces" [class.inconnu]="l.pieces === null || l.pieces === undefined" [title]="l.pieces_approx ? 'Estimé : les colis de ce lot n’ont pas tous la même quantité' : ''">{{ l.niveau_wip ? 'WIP niveau ' + l.niveau_wip : pieces(l) }}</td>
             <td class="date">{{ l.date_reception | date: 'dd/MM/yyyy HH:mm' }}</td>
             <td>
               @if (!estAdmin()) {
@@ -549,5 +559,33 @@
         </button>
       </div>
     </div>
+  </div>
+}
+
+@if (importStockOuvert()) {
+  <app-import-stock [stockActuel]="totalProduits()" (fermer)="importStockOuvert.set(false)" (termine)="apresImportStock($event)" (ajoute)="apresAjoutCategorie($event)"></app-import-stock>
+}
+
+<!-- Vider tout le stock (administrateur) : confirmation VIDER -->
+@if (viderOuvert()) {
+  <div class="fond" (click)="viderOuvert.set(false)">
+    <form class="modale" (click)="$event.stopPropagation()" (ngSubmit)="viderStock()" novalidate>
+      <div class="modale-entete">
+        <h2>Vider tout le stock</h2>
+        <button type="button" class="icone-btn" (click)="viderOuvert.set(false)" aria-label="Fermer">
+          <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
+        </button>
+      </div>
+      <p>Les <b>{{ nombre(totalProduits()) }} produit(s)</b> en stock seront retirés de tous les emplacements (mouvement « inventaire » dans l'historique).
+        Les sorties en préparation sur le mobile sont arrêtées. Faites une sauvegarde avant (<code>npm run base:exporter</code>).</p>
+      <p>Ensuite, importez le fichier Excel catégorie par catégorie.</p>
+      <label>Tapez <b>VIDER</b> pour confirmer
+        <input name="vider" [(ngModel)]="texteVider" placeholder="VIDER" autocomplete="off" />
+      </label>
+      <div class="actions">
+        <button type="button" class="btn btn-secondaire" (click)="viderOuvert.set(false)">Annuler</button>
+        <button type="submit" class="btn btn-danger" [disabled]="vidage() || texteVider.trim().toUpperCase() !== 'VIDER'">{{ vidage() ? 'Vidage…' : 'Vider le stock' }}</button>
+      </div>
+    </form>
   </div>
 }

@@ -15,7 +15,7 @@ import {
 import type * as T from 'three';
 import type { OrbitControls as TOrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LigneStock } from '../../services/reception';
-import { BLOCS, Bloc, EMPLACEMENTS_BLOQUES, Emplacement, emplacementTampon, estBloque, estBobineWip, estNonUtilise, raisonBlocage } from './plan-magasin';
+import { BLOCS, Bloc, EMPLACEMENTS_BLOQUES, Emplacement, emplacementTampon, estBloque, estBobineWip, estNonUtilise, horsZone, raisonBlocage } from './plan-magasin';
 
 // ---------- Dimensions du magasin (en mètres, approximatives) ----------
 const BAIE = 1.3; // largeur d'un emplacement (1 palette)
@@ -179,6 +179,9 @@ export class Vue3d implements AfterViewInit, OnDestroy {
   readonly selection = input<Emplacement | null>(null);
   readonly blocFocus = input<string>('');
   readonly capaciteTampon = input<number>(20); // nombre de places de la zone tampon
+  // Règle « rangement libre » (page Règles) : active, pas de tapis bloc H / bloqué (le tapis WIP reste) ; décochée, les
+  // produits hors de leur zone sont entourés de rouge (à déplacer)
+  readonly rangementLibre = input<string[]>([]);
   readonly choisir = output<Emplacement>();
 
   chargement = signal(true);
@@ -205,6 +208,7 @@ export class Vue3d implements AfterViewInit, OnDestroy {
   private groupes = new Map<string, T.Group>(); // un groupe 3D par bloc
   private blocIsole = ''; // bloc affiché seul ('' = tout le magasin)
   private groupeTampon?: T.Group; // zone tampon (reconstruite quand sa capacité change)
+  private tapis: T.Mesh[] = []; // tapis de zone au sol (WIP, bloc H, bloqué)
 
   constructor() {
     // La zone tampon suit sa capacité (réglée par l'administrateur)
@@ -214,10 +218,13 @@ export class Vue3d implements AfterViewInit, OnDestroy {
       this.construireTampon(capacite);
       this.construireContenus(untracked(this.occupation));
     });
-    // Les palettes suivent l'occupation des emplacements
+    // Les palettes suivent l'occupation des emplacements (et la règle « rangement libre » : produits à déplacer)
     effect(() => {
       const occupation = this.occupation();
-      if (this.scene) this.construireContenus(occupation);
+      const libres = this.rangementLibre();
+      if (!this.scene) return;
+      this.tapis.forEach((t) => (t.visible = t.userData['wip'] || !libres.some((f) => f !== 'bobine')));
+      this.construireContenus(occupation);
     });
     // Emplacement choisi : cadre rouge + caméra devant la case
     effect(() => {
@@ -393,6 +400,10 @@ export class Vue3d implements AfterViewInit, OnDestroy {
               const tapis = new THREE.Mesh(solGeo, estNonUtilise(e) ? matNonUtilise : estBloque(e) ? matBloque : matWip);
               // à la hauteur de son niveau (sol pour le niveau 0) : 0332, au sol à côté de 0331, n'est pas bloqué
               tapis.position.set(x, n.niveau === 0 ? 0.02 : rang(n.niveau) * NIVEAU + 0.1, zCentre);
+              // WIP P1 : zone toujours imposée ; bloc H et places bloquées : acceptés en rangement libre (cosses, connecteurs)
+              tapis.userData['wip'] = estBobineWip(e) && !estBloque(e);
+              tapis.visible = tapis.userData['wip'] || !this.rangementLibre().some((f) => f !== 'bobine');
+              this.tapis.push(tapis);
               groupe.add(tapis);
             }
 
@@ -639,6 +650,8 @@ export class Vue3d implements AfterViewInit, OnDestroy {
     const matEtiquetteVerte = this.retenir(new THREE.MeshLambertMaterial({ color: 0x9be3a9 }));
     const matsFil = COULEURS_FIL.map((c) => this.retenir(new THREE.MeshLambertMaterial({ color: c })));
     const matFlasque = this.retenir(new THREE.MeshLambertMaterial({ color: 0xf2f2f2 }));
+    const matADeplacer = this.retenir(new THREE.MeshBasicMaterial({ color: 0xd62828, transparent: true, opacity: 0.35, depthWrite: false }));
+    const libres = untracked(this.rangementLibre);
 
     for (const [code, lignes] of occupation) {
       const c = this.cases.get(code);
@@ -649,6 +662,13 @@ export class Vue3d implements AfterViewInit, OnDestroy {
       g.visible = !this.blocIsole || c.emplacement.bloc === this.blocIsole;
       const yBase = c.centre.y - NIVEAU * 0.45;
       g.position.set(c.centre.x, yBase, c.centre.z);
+
+      // Produit hors de sa zone (rangement libre décoché) : cage rouge transparente, « à déplacer »
+      if (horsZone(c.emplacement, lignes, libres)) {
+        const cage = new THREE.Mesh(new THREE.BoxGeometry(BAIE * 0.9, NIVEAU * 0.85, PROFONDEUR * 0.9), matADeplacer);
+        cage.position.y = NIVEAU * 0.425;
+        g.add(cage);
+      }
 
       // Palette en bois
       const palette = new THREE.Mesh(new THREE.BoxGeometry(BAIE * 0.82, 0.13, PROFONDEUR * 0.82), matBois);
@@ -870,7 +890,9 @@ export class Vue3d implements AfterViewInit, OnDestroy {
                   x: ev.clientX - rect.left,
                   y: ev.clientY - rect.top,
                   code: this.numeros().has(code) ? `${this.numeros().get(code)} · ${code}` : code,
-                  contenu: raisonBlocage(code)
+                  contenu: c && contenu.length && horsZone(c.emplacement, contenu, this.rangementLibre())
+                    ? `À déplacer (hors de sa zone) : ${[...new Set(contenu.map((l) => l.reference))].join(', ')}`
+                    : raisonBlocage(code) && !contenu.length
                     ? `Bloqué : ${raisonBlocage(code)}`
                     : !contenu.length && c && estBobineWip(c.emplacement)
                       ? 'Bobines WIP P1 (vide)'

@@ -19,6 +19,7 @@ const { enregistrerMouvements } = require('./historique');
 
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 const { lireTicket } = require('./ticket');
+const { rangementLibre } = require('./regles');
 
 // « Le carton n° 3 » (cosses) ; « Le carton F0740 colis n° 3 » (connecteurs) ; « Le carton de sachets n° 2 »
 const nomCarton = (k) => (k.connecteur ? `Le carton ${k.reference} (colis n° ${k.numero})` : k.sachets ? `Le carton de sachets n° ${k.numero}` : `Le carton n° ${k.numero}`);
@@ -133,7 +134,9 @@ async function etatConnecteur(connexion, k) {
 async function arriveePourCartons(connexion, vers, famille = 'cosse') {
   const attendu = famille === 'connecteur' ? 'connecteur' : 'carton_cosse';
   const typeVers = R.typeEmplacement(vers);
-  if (!R.estTampon(vers) && typeVers !== attendu) {
+  // rangement libre (page Règles) : les cartons vont où le magasinier veut (emplacement vide ou leur palette)
+  const libre = (await rangementLibre(connexion)).includes(attendu);
+  if (!libre && !R.estTampon(vers) && typeVers !== attendu) {
     const quoi = { cosse: 'c\'est une place de cosses séparées', carton_cosse: 'le niveau 1 des blocs A, B et F est réservé aux cartons de cosses',
       connecteur: 'c\'est une place de connecteurs', bloque: `${vers} est bloqué` }[typeVers] ?? 'c\'est un emplacement de bobines';
     const ou = famille === 'connecteur' ? 'Un carton de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)'

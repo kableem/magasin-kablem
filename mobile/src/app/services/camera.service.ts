@@ -44,9 +44,14 @@ export class CameraService {
   async ouvrir(): Promise<MediaStream> {
     if (this.flux?.getVideoTracks().some((p) => p.readyState === 'live')) return this.flux;
     this.ouverture ??= navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+      // 1920 × 1080 : les barres fines des codes-barres longs du ticket blanc (référence) restent lisibles
+      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then((f) => {
         this.flux = f;
+        // mise au point continue si le téléphone le permet (étiquette tenue de près)
+        const piste = f.getVideoTracks()[0];
+        const modes = (piste?.getCapabilities?.() as { focusMode?: string[] } | undefined)?.focusMode ?? [];
+        if (modes.includes('continuous')) void piste.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => {});
         this.torche = false;
         void this.garderEcranAllume();
         return f;

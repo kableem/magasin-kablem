@@ -9,6 +9,7 @@ const R = require('../rangement');
 const { parametresRangement } = require('../parametres');
 const { exigerGestionnaire } = require('../middleware/auth');
 const { MOTIFS_DEPLACEMENT, lireMotif, enregistrerMouvements } = require('../historique');
+const { rangementLibre, sansZone } = require('../regles');
 
 const router = express.Router();
 
@@ -343,7 +344,10 @@ router.get('/verification', async (req, res, next) => {
 
     // 3. Emplacements existants et bon niveau
     const inconnus = lignes.filter((l) => l.emplacement && !R.emplacementValide(l.emplacement, capaciteT));
+    // rangement libre (page Règles) : les familles cochées n'ont pas de zone imposée
+    const libres = await rangementLibre();
     const mauvaisNiveau = lignes.filter((l) => {
+      if (sansZone(libres, l)) return false;
       const typePlace = l.emplacement && R.typeEmplacement(l.emplacement);
       if (!typePlace || typePlace === 'bloque') return Boolean(typePlace);
       // bobines WIP P1 (niveau 0 des blocs E à G) ; cosses inventoriées dans les cartons du niveau 1 des blocs A, B et F
@@ -436,7 +440,7 @@ router.get('/verification', async (req, res, next) => {
 const ORIGINES = { deplacement: 'Déplacement', plan_import: "Plan d'import modifié", automatique: 'Automatique', regroupement: 'Ranger le magasin', inventaire: 'Inventaire', suppression_import: "Suppression d'un import", retour_wip: 'Retour WIP P1' };
 const TYPES = { bobine: 'Bobine', cosse: 'Cosse', connecteur: 'Connecteur' };
 const TAILLES = { grande: 'grande', moyenne: 'moyenne', petite: 'petite' };
-const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste', gestion_stock: 'Gestion de stock' };
+const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste', gestion_stock: 'Gestion de stock', inventaire: 'Inventaire' };
 
 const libelleType = (m) => TYPES[m.type] + (m.taille_bobine ? ' ' + TAILLES[m.taille_bobine] : '');
 

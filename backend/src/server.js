@@ -31,6 +31,7 @@ const rangerRoutes = require('./routes/ranger');
 const mobileInventaireRoutes = require('./routes/mobile-inventaire');
 const mobileGestionStockRoutes = require('./routes/mobile-gestion-stock');
 const mobileWipRoutes = require('./routes/mobile-wip');
+const inventaireBobines = require('./routes/inventaire-bobines');
 const journalRoutes = require('./routes/journal');
 const { verifierToken, exigerRole, exigerMagasin, exigerGestionnaire } = require('./middleware/auth');
 
@@ -51,6 +52,8 @@ const ORIGINES = [
   ...String(process.env.CORS_ORIGINES || '').split(',').map((o) => o.trim()).filter(Boolean),
 ];
 app.use(cors({ origin: (origine, ok) => ok(null, !origine || ORIGINES.includes(origine)) }));
+// import du stock (Excel) : l'aperçu renvoie toutes les lignes du fichier (plusieurs milliers)
+app.use('/api/admin/import-stock', express.json({ limit: '20mb' }));
 app.use(express.json());
 
 app.get('/api/health', async (req, res) => {
@@ -76,7 +79,12 @@ app.use('/api/reclamations', verifierToken, exigerMagasin(), reclamationsRoutes)
 app.use('/api/tableau-de-bord', verifierToken, exigerGestionnaire(), tableauDeBordRoutes);
 app.use('/api/utilisateurs', verifierToken, exigerRole('admin'), utilisateursRoutes);
 // suppressions directes de l'administrateur : lignes de stock, sorties, demandes de la production
+// import du stock depuis le fichier Excel du magasin (tout le stock est remplacé)
+app.use('/api/admin/import-stock', verifierToken, exigerGestionnaire(), require('./routes/import-stock')); // administrateur et chef de magasin
 app.use('/api/admin', verifierToken, exigerRole('admin'), require('./routes/admin-suppressions'));
+// Page « Règles » (administrateur) : étiquette non unique par opération et par famille
+app.use('/api/regles', verifierToken, exigerRole('admin'), require('./routes/regles').web);
+app.use('/api/mobile/regles', verifierToken, require('./routes/regles').mobile);
 app.use('/api/articles', verifierToken, exigerGestionnaire(), articlesRoutes); // administrateur et chef de magasin
 app.use('/api/mobile/export', verifierToken, exigerMagasin(), mobileExportRoutes);
 app.use('/api/mobile/receptions', verifierToken, exigerMagasin(), mobileReceptionRoutes);
@@ -88,6 +96,9 @@ app.use('/api/mobile/descente', verifierToken, exigerMagasin(), mobileDescenteRo
 app.use('/api/mobile/ranger', verifierToken, exigerMagasin(), mobileRangerRoutes);
 app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInventaireRoutes);
 // Gestion de stock (migration 052) : le compte « gestion de stock » et l'administrateur seulement
+// Inventaire des bobines (migration 054) : rôle « inventaire » et administrateur ; le mobile compte, le web montre
+app.use('/api/mobile/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.mobile);
+app.use('/api/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.web);
 // Retour WIP P1 (migration 053) : bobines revenues de la production
 app.use('/api/mobile/wip', verifierToken, exigerMagasin(), mobileWipRoutes);
 app.use('/api/mobile/gestion-stock', verifierToken, exigerRole('gestion_stock', 'admin'), mobileGestionStockRoutes);

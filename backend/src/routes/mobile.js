@@ -13,6 +13,7 @@
 // enregistrée est renvoyée telle quelle, sans nouveau contrôle.
 const crypto = require('crypto');
 const express = require('express');
+const { etiquetteLibre, rangementLibre, familleDe } = require('../regles');
 const db = require('../db');
 const R = require('../rangement');
 const { avecNumeros } = require('../plan');
@@ -252,6 +253,8 @@ async function rattacherALaPalette(connexion, req, controle, resultat, d, repons
 
 // Enregistre le contrôle et renvoie la réponse pour le téléphone
 async function enregistrer(connexion, req, controle, resultat, donnees) {
+  // étiquette non unique (page Règles) : « étiquette en double » au début du message
+  if (req.prefixeMessage && donnees?.message) donnees = { ...donnees, message: req.prefixeMessage + donnees.message };
   const { d, reponse } = reponseControle(req, controle, resultat, donnees);
   const cartonId = (await rattacherAuCarton(connexion, req, controle, resultat, d, reponse)) ?? d.carton_id ?? null;
   const paletteId = (await rattacherALaPalette(connexion, req, controle, resultat, d, reponse)) ?? d.palette_cosses_id ?? null;
@@ -564,6 +567,64 @@ async function familleDuScan(connexion, req, imp, ticket) {
   );
 }
 
+// ---------- Règle « étiquette non unique » (page Règles, import) ----------
+// Famille de ce ticket pour les règles : bobine, cosse, carton de cosses (cosses reçues en cartons), connecteur
+async function familleRegle(connexion, req, imp, ticket) {
+  const t = imp ? await typeDuTicket(connexion, imp, ticket) : (await typesDuCatalogue(connexion, [ticket.reference])).get(ticket.reference);
+  if (!t?.type) return null;
+  return t.type === 'cosse' && req.body?.emballage === 'carton' ? 'carton_cosse' : t.type;
+}
+
+// Les colis « sans étiquette unique » ont un n° à partir de 1 000 000 dans leur identifiant (« REF|lot|1000003 ») :
+// jamais celui d'une vraie étiquette (6 chiffres au plus).
+const BASE_COLIS_LIBRE = 1000000;
+
+// Réception, étiquette non unique : seulement la référence, la quantité et le lot. Chaque scan devient un colis à part
+// (son identifiant « REF|lot|1000000+n », n = 1, 2, 3… pour ce lot) : la même étiquette scannée deux fois = deux
+// colis. Le reste de la réception (palettes, cartons, ticket blanc des bobines) ne change pas.
+async function colisSansEtiquetteUnique(connexion, req, ticket) {
+  const lotComplet = ticket.suffixe ? `${ticket.lot}-${ticket.suffixe}` : ticket.lot;
+  const prefixe = `${ticket.reference}|${lotComplet}|`;
+  const [[{ n }]] = await connexion.query(
+    `SELECT COUNT(DISTINCT ticket) AS n FROM controles_mobile
+     WHERE controle = 'reception' AND LEFT(ticket, CHAR_LENGTH(?)) = ? AND CAST(SUBSTRING_INDEX(ticket, '|', -1) AS UNSIGNED) >= ?`,
+    [prefixe, prefixe, BASE_COLIS_LIBRE]
+  );
+  const [[double]] = await connexion.query(
+    "SELECT 1 AS oui FROM controles_mobile WHERE controle = 'reception' AND qr_brut = ? AND resultat IN ('conforme', 'ecart_quantite', 'inconnu') LIMIT 1",
+    [String(req.body.qr ?? '').slice(0, 500)]
+  );
+  if (double) req.prefixeMessage = 'Étiquette en double (acceptée : étiquette non unique). ';
+  const k = Number(n) + 1;
+  ticket.confection = ticket.confection ?? (ticket.cle ? null : ticket.quantite); // « réf;quantité;lot » : la quantité du colis
+  ticket.quantite = 1;
+  ticket.colis = k;
+  ticket.cle = `${prefixe}${BASE_COLIS_LIBRE + k}`;
+}
+
+// Rangement, étiquette non unique : l'étiquette ne dit pas quel colis c'est ; l'application prend le prochain colis
+// reçu de cette référence et de ce lot qui n'est pas encore rangé (les colis d'un même lot sont interchangeables).
+async function colisARangerSansEtiquette(connexion, req, ticket) {
+  if (!ticket) return;
+  const famille = await familleRegle(connexion, req, null, ticket);
+  const familles = famille === 'cosse' ? ['cosse', 'carton_cosse'] : [famille];
+  let libre = false;
+  for (const f of familles) libre = libre || (await etiquetteLibre(connexion, 'import', f));
+  if (!libre) return;
+  const [[c]] = await connexion.query(
+    `SELECT c.ticket FROM controles_mobile c
+     WHERE c.controle = 'reception' AND c.resultat IN ('conforme', 'ecart_quantite') AND c.reference = ? AND c.lot = ? AND c.ticket IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM controles_mobile r WHERE r.ticket = c.ticket AND r.controle = 'rangement' AND r.resultat = 'bon_emplacement')
+     ORDER BY c.id LIMIT 1`,
+    [ticket.reference, ticket.lot]
+  );
+  if (!c) return; // rien à ranger pour ce lot : la suite le dit
+  const n = Number(String(c.ticket).split('|').pop());
+  ticket.cle = c.ticket;
+  ticket.colis = n >= BASE_COLIS_LIBRE ? n - BASE_COLIS_LIBRE : n;
+  ticket.quantite = 1;
+}
+
 // Colis (ticket avec n° de colis) déjà reçu ?
 async function colisDejaRecu(connexion, cle) {
   const [[deja]] = await connexion.query(
@@ -698,6 +759,17 @@ async function controleReception(connexion, req) {
   if (!ticket) {
     return enregistrer(connexion, req, 'reception', 'ticket_illisible', { import_id: importChoisi, message: messageIllisible(req.body.qr) });
   }
+  // Hors import et référence absente du catalogue Articles (décision du 2026-12-12) : rien n'est enregistré ; le chef
+  // ajoute la référence dans Articles, puis le magasinier rescanne : le colis est reçu hors import, avec sa réclamation
+  if (imp && !req.urgence && !(await typeDuTicket(connexion, imp, ticket))
+    && !(await lignesDuTicket(connexion, ticket.reference, lotsDuTicket(ticket))).length) {
+    throw Object.assign(
+      refus(409, `${ticket.reference} (lot ${ticket.lot}) n'est pas dans cet import ni dans le catalogue Articles. Demandez au chef de l'ajouter dans la page Articles du web, puis rescannez ce colis : il sera reçu hors import, avec une réclamation. Rien n'est enregistré pour l'instant.`),
+      { codeMetier: 'hors_catalogue' }
+    );
+  }
+  // Règle « étiquette non unique » (page Règles, import) pour la famille de ce produit
+  if (await etiquetteLibre(connexion, 'import', await familleRegle(connexion, req, imp, ticket))) await colisSansEtiquetteUnique(connexion, req, ticket);
   if (imp) await familleDuScan(connexion, req, imp, ticket);
   if (imp) await quantiteBobine(connexion, req, imp, ticket);
   const { reference, lot, quantite } = ticket;
@@ -751,14 +823,17 @@ async function controleReception(connexion, req) {
   }
   if (!lignes.length) {
     const ailleurs = importChoisi && toutes.find((l) => l.statut_import === 'en_attente');
+    // Hors import (absent de la liste de colisage) : accepté, en orange, pas en rouge comme un refus
+    const horsImport = importChoisi && !ailleurs;
     return enregistrer(connexion, req, 'reception', 'inconnu', {
       ...base,
+      ...(horsImport ? { extra: { ...(base.extra ?? {}), couleur: 'orange', titre: 'Hors import : accepté' } } : {}),
       // colis d'un autre import : pas un écart de celui-ci (il sera reçu avec le sien)
       import_id: ailleurs ? null : importChoisi,
       message: ailleurs
         ? `${reference} lot ${lot} appartient à l'import ${ailleurs.numero_livraison ?? 'n° ' + ailleurs.import_id}, pas à celui-ci : rien n'est enregistré. Ouvrez l'import ${ailleurs.numero_livraison ?? 'n° ' + ailleurs.import_id} pour recevoir ce colis (ou mettez-le de côté pour sa réception).`
         : importChoisi && base.separee
-          ? `${reference} lot ${lot} n'est pas dans cet import : une réclamation « hors import » sera créée et il entrera au stock (si la référence est au catalogue Articles).`
+          ? `${reference} lot ${lot} n'est pas dans la liste de colisage : reçu hors import. Une réclamation « non commandé » sera créée et il entrera au stock à la fin de la réception.`
           : importChoisi
           ? `${reference} lot ${lot} n'est pas dans cet import : mettez ce colis de côté. Il sera signalé au chef (hors import).`
           : `${reference} lot ${lot} n'existe dans aucun import : rangement bloqué. Prévenez le responsable.`,
@@ -896,12 +971,24 @@ router.post('/rangement/suggestion', async (req, res, next) => {
     }
     const ticket = lireTicket(req.body?.qr);
     if (!ticket) return repondre('ticket_illisible', { message: messageIllisible(req.body?.qr) });
+    await colisARangerSansEtiquette(connexion, req, ticket);
     const t = await ticketARanger(connexion, ticket);
     if (t.refus) return repondre(...t.refus);
     if (t.palette) return repondre(...(await suggestionPalette(connexion, t.palette.id, t.palette.scanne)));
     const ligne = t.aRanger[0];
     const prevus = await emplacementsPrevus(connexion, ligne);
     const donnees = { ...t.base, ligne, quantite_attendue: ligne.attendue, emplacements_prevus: prevus };
+    if ((await rangementLibre(connexion)).includes(familleDe(ligne)) && (ticket.cle || ligne.statut_import === 'ajoute')) {
+      const { n } = await sourceLibre(connexion, ligne, ticket);
+      if (!n) return repondre('sans_emplacement', { ...donnees, message: `Plus rien à ranger pour ${ticket.reference} lot ${ticket.lot} : appelez le chef.` });
+      const quoi = ticket.cle ? `le colis n° ${ticket.colis}` : `${n} × ${ticket.reference}`;
+      const ou = ligne.type === 'bobine' ? 'à la place de votre choix au niveau 0 (blocs A à D)' : 'où vous voulez';
+      return repondre('a_ranger', {
+        ...donnees, emplacements_prevus: [],
+        extra: { suggestion: { ...SUGGESTION_LIBRE, quantite: n } },
+        message: `Rangement libre : posez ${quoi} ${ou}, puis scannez l'étiquette de l'emplacement.`,
+      });
+    }
     const affPalette = ticket.cle ? await affectationPalette(connexion, ticket.cle) : null;
     if (affPalette) {
       const niveau = R.lireCode(affPalette.emplacement)?.niveau ?? null;
@@ -1010,6 +1097,13 @@ async function etatPalette(connexion, paletteId, scanne) {
 async function suggestionPalette(connexion, paletteId, scanne) {
   const e = await etatPalette(connexion, paletteId, scanne);
   if (e.refus) return e.refus;
+  if ((await rangementLibre(connexion)).includes(familleDePalette(e.palette))) {
+    return ['a_ranger', {
+      ...e.base, emplacements_prevus: [],
+      extra: { palette_cosses: e.vue, suggestion: { ...SUGGESTION_LIBRE, quantite: e.vue.cosses } },
+      message: `${e.nom} : rangement libre, posez toute la palette sur l'emplacement vide de votre choix${e.palette.famille === 'bobine' ? ' au niveau 0 (blocs A à D)' : ''}, puis scannez son étiquette.`,
+    }];
+  }
   const place = await placePalette(connexion, e.palette, e.vue);
   if (!place) return ['sans_emplacement', { ...e.base, message: `Aucun emplacement vide ni place tampon libre pour la palette n° ${e.palette.numero} : appelez le chef.` }];
   const niveau = R.lireCode(place.code)?.niveau ?? null;
@@ -1033,25 +1127,38 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
   const { palette, vue, base, nom } = e;
   const donnees = { ...base, emplacement_scanne: code };
   const bobines = palette.famille === 'bobine';
-  if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
-    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Rien n'est enregistré.` });
-  }
-  const connecteurs = palette.famille === 'connecteur';
-  if (!bobines && !R.estTampon(code) && R.typeEmplacement(code) !== (connecteurs ? 'connecteur' : 'carton_cosse')) {
-    const ou = connecteurs ? 'Une palette de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)' : 'Une palette de cartons de cosses se range au niveau 1 des blocs A, B et F';
-    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `${ou}, pas en ${code}. Rien n'est enregistré.` });
-  }
-  // Seul l'emplacement donné par l'application est accepté (le même calcul que la suggestion) : la palette ne se pose
-  // jamais ailleurs. Si cette place a été prise entre-temps (autre palette), l'application en donne une nouvelle.
-  const place = await placePalette(connexion, palette, vue, true);
-  if (!place) {
-    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Aucun emplacement vide ni place tampon libre pour ${nom} : appelez le chef. Rien n'est enregistré.` });
-  }
-  if (code !== place.code) {
-    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', {
-      ...donnees, emplacements_prevus: [{ code: place.code, quantite: vue.cosses }],
-      message: `${nom} va en ${place.code}, pas en ${code}. Posez-la en ${place.code} et scannez cette étiquette. Rien n'est enregistré.`,
-    });
+  const libres = await rangementLibre(connexion);
+  if (libres.includes(familleDePalette(palette))) {
+    // Rangement libre : l'emplacement choisi par le magasinier, s'il est entièrement vide (une palette est seule sur sa place)
+    // bobines : toujours au niveau 0 des blocs A à D (ou zone tampon)
+    if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Choisissez une place vide de cette zone. Rien n'est enregistré.` });
+    }
+    const ici = (await occupationLibre(connexion, libres)).find((l) => l.emplacement === code);
+    if (ici) {
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `${code} n'est pas vide (${ici.reference}) : une palette se pose sur un emplacement vide. Choisissez-en un autre. Rien n'est enregistré.` });
+    }
+  } else {
+    if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Rien n'est enregistré.` });
+    }
+    const connecteurs = palette.famille === 'connecteur';
+    if (!bobines && !R.estTampon(code) && R.typeEmplacement(code) !== (connecteurs ? 'connecteur' : 'carton_cosse')) {
+      const ou = connecteurs ? 'Une palette de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)' : 'Une palette de cartons de cosses se range au niveau 1 des blocs A, B et F';
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `${ou}, pas en ${code}. Rien n'est enregistré.` });
+    }
+    // Seul l'emplacement donné par l'application est accepté (le même calcul que la suggestion) : la palette ne se pose
+    // jamais ailleurs. Si cette place a été prise entre-temps (autre palette), l'application en donne une nouvelle.
+    const place = await placePalette(connexion, palette, vue, true);
+    if (!place) {
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Aucun emplacement vide ni place tampon libre pour ${nom} : appelez le chef. Rien n'est enregistré.` });
+    }
+    if (code !== place.code) {
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', {
+        ...donnees, emplacements_prevus: [{ code: place.code, quantite: vue.cosses }],
+        message: `${nom} va en ${place.code}, pas en ${code}. Posez-la en ${place.code} et scannez cette étiquette. Rien n'est enregistré.`,
+      });
+    }
   }
   // Une ligne de stock par ligne d'import, marquée de la palette (et du carton s'il est seul sur cette ligne)
   const cosses = (await P.cossesDeLaPalette(connexion, palette.id)).filter((x) => x.reception_id);
@@ -1090,6 +1197,83 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
     );
   }
   return reponse;
+}
+
+// ---------- Rangement libre (page Règles) ----------
+// Tant que les emplacements de chaque produit ne sont pas fixés, l'application ne propose rien pour les familles cochées :
+// le magasinier pose le produit où il veut et scanne l'emplacement. Places bloquées, bloc H, places WIP et niveaux d'une
+// autre famille acceptés ; la capacité et le partage des palettes restent contrôlés (verifierPlan).
+const SUGGESTION_LIBRE = { code: null, libre: true, quantite: 1, ranges: 0, niveau: null, tampon: false, elevateur: false };
+const familleDePalette = (p) => ({ bobine: 'bobine', connecteur: 'connecteur' })[p.famille] ?? 'carton_cosse';
+
+// Occupation du magasin, sans les places réservées des familles libres (leur plan ne compte plus)
+async function occupationLibre(connexion, libres) {
+  return (await occupation(connexion, true)).filter((l) => l.emplacement && Number(l.quantite) > 0 && !(l.reserve && libres.includes(familleDe(l))));
+}
+
+// Ligne du plan d'où vient le produit (celle de l'emplacement choisi si elle n'est pas remplie, sinon la première pas
+// remplie) et quantité posée : 1 pour un colis, ce qui reste de cette ligne du plan pour un ticket de lot
+async function sourceLibre(connexion, ligne, ticket, code = null) {
+  const [plan] = await connexion.query('SELECT id, emplacement, quantite, ranges FROM plans_rangement WHERE reception_id = ? ORDER BY id FOR UPDATE', [ligne.id]);
+  const source = plan.find((p) => p.emplacement === code && p.ranges < p.quantite) ?? plan.find((p) => p.ranges < p.quantite) ?? null;
+  if (ticket.cle) return { source, n: 1 };
+  if (source) return { source, n: source.quantite - source.ranges };
+  // lot sans plan (entré au stock avant les plans) : ce qui n'est pas encore sur un emplacement
+  const [[p]] = await connexion.query('SELECT COALESCE(SUM(quantite), 0) AS n FROM placements WHERE reception_id = ? AND emplacement IS NOT NULL', [ligne.id]);
+  return { source: null, n: plan.length ? 0 : Math.max(0, ligne.attendue - Number(p.n)) };
+}
+
+async function rangerLibre(connexion, req, ticket, t, code, libres) {
+  const ligne = t.aRanger[0];
+  const donnees = { ...t.base, ligne, quantite_attendue: ligne.attendue, emplacements_prevus: [] };
+  if (!ticket.cle && ligne.statut_import !== 'ajoute') {
+    return enregistrer(connexion, req, 'rangement', 'import_en_attente', {
+      ...donnees, message: `L'import n° ${ligne.import_id} n'est pas encore ajouté au stock dans l'application web. Rien n'est enregistré : demandez au responsable de l'ajouter, puis rescannez.`,
+    });
+  }
+  const [[aff]] = ticket.cle ? await connexion.query('SELECT * FROM affectations_colis WHERE ticket = ? FOR UPDATE', [ticket.cle]) : [[null]];
+  // colis d'une palette de réception : pas de plan de rangement (sa place était réservée par la palette)
+  const { source, n } = aff?.palette_id ? { source: null, n: 1 } : await sourceLibre(connexion, ligne, ticket, code);
+  if (!n) return enregistrer(connexion, req, 'rangement', 'deja_traite', { ...donnees, message: `${ticket.reference} lot ${ticket.lot} est déjà entièrement rangé : pas de double rangement.` });
+  const refusPlace = R.verifierPlan([{ id: ligne.id, emplacement: code, quantite: n }], [{ ...ligne, quantite: n }],
+    await occupationLibre(connexion, libres), await capaciteTampon(connexion), { libres });
+  if (refusPlace) {
+    return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `${refusPlace}. Choisissez un autre emplacement. Rien n'est enregistré.` });
+  }
+  await poserQuantite(connexion, ligne.id, code, n);
+  if (!aff?.palette_id) {
+    // le plan suit le choix du magasinier : la place prévue perd ce produit, l'emplacement choisi le reçoit (rangé)
+    if (source && source.emplacement === code) {
+      await connexion.query('UPDATE plans_rangement SET ranges = ranges + ? WHERE id = ?', [n, source.id]);
+    } else {
+      if (source) {
+        await connexion.query('UPDATE plans_rangement SET quantite = quantite - ? WHERE id = ?', [n, source.id]);
+        await connexion.query('DELETE FROM plans_rangement WHERE id = ? AND quantite <= 0 AND ranges = 0', [source.id]);
+      }
+      await connexion.query(
+        `INSERT INTO plans_rangement (reception_id, emplacement, quantite, ranges) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE quantite = quantite + VALUES(quantite), ranges = ranges + VALUES(ranges)`,
+        [ligne.id, code, n, n]
+      );
+    }
+  }
+  let palette = null;
+  if (aff) {
+    await connexion.query('UPDATE affectations_colis SET emplacement = ?, range_le = NOW() WHERE id = ?', [code, aff.id]);
+    if (aff.palette_id) {
+      const [[{ reste }]] = await connexion.query('SELECT COUNT(*) AS reste FROM affectations_colis WHERE palette_id = ? AND range_le IS NULL', [aff.palette_id]);
+      if (!Number(reste)) await connexion.query("UPDATE palettes_reception SET statut = 'rangee', date_rangee = NOW() WHERE id = ? AND statut = 'terminee'", [aff.palette_id]);
+      palette = aff.palette_id;
+    }
+  } else if (ticket.cle) {
+    // colis rangé avant d'avoir une place : la fin de la réception ne le planifie pas une 2e fois
+    await connexion.query('INSERT INTO affectations_colis (reception_id, ticket, colis, emplacement, range_le) VALUES (?, ?, ?, ?, NOW())', [ligne.id, ticket.cle, ticket.colis, code]);
+  }
+  const quoi = ticket.cle ? ` (colis n° ${ticket.colis})` : n > 1 ? ` (×${n})` : '';
+  return enregistrer(connexion, req, 'rangement', 'bon_emplacement', {
+    ...donnees, emplacements_prevus: [{ code, quantite: n }], palette_id: palette,
+    message: `${ticket.reference} lot ${ticket.lot}${quoi} rangé en ${code} (rangement libre) : ajouté au stock.`,
+  });
 }
 
 // Rangement d'un colis : seul son emplacement imposé est accepté ; il entre alors au stock
@@ -1223,10 +1407,13 @@ router.post('/rangement', operation('rangement', async (connexion, req) => {
       emplacement_scanne: code, message: messageIllisible(req.body.qr),
     });
   }
+  await colisARangerSansEtiquette(connexion, req, ticket);
   const { reference, lot } = ticket;
   const t = await ticketARanger(connexion, ticket, code);
   if (t.refus) return enregistrer(connexion, req, 'rangement', ...t.refus);
   if (t.palette) return rangerPalette(connexion, req, t.palette.id, t.palette.scanne, code);
+  const libres = await rangementLibre(connexion);
+  if (libres.includes(familleDe(t.aRanger[0]))) return rangerLibre(connexion, req, ticket, t, code, libres);
   if (ticket.cle) return rangerColis(connexion, req, ticket, t, code);
   // Ticket de lot (sans n° de colis) : les places du plan se remplissent dans l'ordre
   // Ligne dont l'emplacement prévu est celui scanné, sinon la plus ancienne

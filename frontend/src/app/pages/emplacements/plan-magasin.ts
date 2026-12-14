@@ -60,7 +60,7 @@ const DEFINITION_BLOCS: DefinitionBloc[] = [
   { lettre: 'E', nbFacades: 2, emplacements: 14, niveauxCosses: [1, 2, 3], nbNiveaux: 6 }, // un niveau de plus : 4 et 5 = connecteurs
   { lettre: 'F', nbFacades: 2, emplacements: 17, niveauxAbsents: [2] }, // pas de niveau 2 (0774-0790, 0859-0875 retirées le 2026-12-09) : 4 niveaux
   { lettre: 'G', nbFacades: 2, emplacements: 17 }, // 17 places par façade, comme F (2026-12-09)
-  { lettre: 'H', nbFacades: 1 },
+  { lettre: 'H', nbFacades: 1, emplacements: 23 }, // 23 places (étiquettes 1080 à 1102 au niveau 0, 2026-12-12)
 ];
 
 export function codeEmplacement(bloc: string, niveau: number, numero: number): string {
@@ -177,6 +177,24 @@ export function typeEmplacement(e: Emplacement): 'bobine' | 'cosse' | 'carton_co
   return BLOCS.find((b) => b.lettre === e.bloc)?.niveauxCosses.includes(e.niveau) ? 'cosse' : 'connecteur';
 }
 
+// ---------- Règle « rangement libre » (page Règles) ----------
+// Famille d'un produit pour la règle : carton_cosse pour les cosses d'une palette de cartons
+export const familleLigne = (l: { type: string; palette_cosses_id?: number | null }): string =>
+  l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type;
+
+// Produits hors de leur zone (à déplacer quand le rangement libre est décoché), comme la vérification du stock.
+// Familles en rangement libre : jamais hors zone, sauf les bobines (zones standard : niveau 0, places WIP).
+export function horsZone(e: Emplacement, lignes: { type: string; palette_cosses_id?: number | null }[], libres: readonly string[]): boolean {
+  const t = typeEmplacement(e);
+  return lignes.some((l) => {
+    if (l.type !== 'bobine' && libres.includes(familleLigne(l))) return false;
+    if (t === 'bloque') return true;
+    if (t === 'bobine_wip') return l.type !== 'bobine';
+    if (t === 'carton_cosse') return l.type !== 'cosse';
+    return t !== familleLigne(l);
+  });
+}
+
 // ---------- Numéros du magasin (ceux des étiquettes du rayonnage) ----------
 // Façade A = côté porte, façade B = l'autre côté :
 //  - blocs A à D : façade A = façade 1 de l'application (regarde vers D), façade B = façade 2 ;
@@ -230,6 +248,8 @@ const NUMEROTATION: Record<string, Record<number, string[]>> = {
   // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
   'G-2': { 0: suite(910, 926) },
   'G-1': { 0: suite(1011, 995) },
+  // bloc H (pas encore géré par l'application) : niveau 0 numéroté 1080 → 1102, du mur du fond au bout ouvert (2026-12-12)
+  'H-1': { 0: suite(1080, 1102) },
 };
 
 // Code de l'application → numéro du magasin (ex. A110 → 0012)

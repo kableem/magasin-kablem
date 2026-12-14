@@ -16,6 +16,7 @@ import { Lecture, ScannerComponent } from '../../composants/scanner.component';
 import { EnteteComponent } from '../../composants/entete.component';
 import { ControlesService, OperationEnAttente } from '../../services/controles.service';
 import { RetourService } from '../../services/retour.service';
+import { ReglesService } from '../../services/regles.service';
 import { NavigationService } from '../../services/navigation.service';
 import {
   CartonReception, PaletteCossesReception, Couleur, ETAPES_IMPORT, FinReception, ImportReception, LIBELLES_TYPE, PaletteReception, ReferenceAttendue, ResultatControle, TypePalette, codeEmplacement, nombre,
@@ -448,9 +449,15 @@ interface ModeScan {
             } @else if (p.mode === 'entiere') {
               <!-- 2b. Palette entière : la poser dans son emplacement -->
               <section class="aller k-carte" [class.tampon]="p.tampon || estTampon(p.emplacement)">
-                <small>Palette {{ p.numero }} · {{ compte(p) }} · posez-la en</small>
-                <span class="k-etiquette grand">{{ p.emplacement | empl }}</span>
-                <p>{{ estTampon(p.emplacement) ? 'Zone tampon : plus d’emplacement vide ' + niveaux(p) + '.' : 'Emplacement entièrement vide.' }} Scannez son étiquette.</p>
+                @if (p.libre) {
+                  <small>Palette {{ p.numero }} · {{ compte(p) }} · rangement libre</small>
+                  <span class="k-etiquette grand">Au choix</span>
+                  <p>Posez-la sur l'emplacement vide de votre choix{{ p.type === 'bobine' ? ' au niveau 0 (blocs A à D)' : '' }}, puis scannez son étiquette.</p>
+                } @else {
+                  <small>Palette {{ p.numero }} · {{ compte(p) }} · posez-la en</small>
+                  <span class="k-etiquette grand">{{ p.emplacement | empl }}</span>
+                  <p>{{ estTampon(p.emplacement) ? 'Zone tampon : plus d’emplacement vide ' + niveaux(p) + '.' : 'Emplacement entièrement vide.' }} Scannez son étiquette.</p>
+                }
               </section>
             } @else {
               <!-- 2c. Palette divisée : chaque colis à son emplacement -->
@@ -473,7 +480,7 @@ interface ModeScan {
                         } @else {
                           <ion-icon name="arrow-forward"></ion-icon>
                         }
-                        <span class="k-etiquette">{{ b.emplacement | empl }}</span>
+                        <span class="k-etiquette">{{ p.libre && !b.range ? 'au choix' : (b.emplacement | empl) }}</span>
                       </span>
                     </li>
                   }
@@ -944,6 +951,7 @@ interface ModeScan {
 export class ReceptionPage implements ViewWillEnter {
   protected controles = inject(ControlesService);
   private retour = inject(RetourService);
+  private regles = inject(ReglesService);
   readonly navigation = inject(NavigationService);
   readonly etapes = ETAPES_IMPORT;
   readonly types = LIBELLES_TYPE;
@@ -1067,6 +1075,13 @@ export class ReceptionPage implements ViewWillEnter {
   }
 
   // Famille du produit de ce ticket, d'après l'import (null : référence inconnue de l'import)
+  // Règle « étiquette non unique » (page Règles, import) pour ce ticket : la même étiquette peut être scannée plusieurs
+  // fois (chaque scan = un colis), aussi sans réseau
+  private etiquetteLibre(texte: string): boolean {
+    const f = this.familleDuTicket(texte);
+    return this.regles.etiquetteLibre('import', f === 'cosse' && this.modeCosses() === 'carton' ? 'carton_cosse' : f);
+  }
+
   private familleDuTicket(texte: string): Famille | null {
     const { reference } = referenceEtLot(texte);
     const l = this.attendus().find((x) => x.reference.toUpperCase() === reference);
@@ -1201,13 +1216,16 @@ export class ReceptionPage implements ViewWillEnter {
       };
     }
     if (p?.mode === 'entiere') {
+      if (p.libre) return { attendu: 'emplacement', cible: null, cibleTexte: '', compteur: `P${p.numero}`, consigne: "Étiquette de l'emplacement vide de votre choix" };
       return { attendu: 'emplacement', cible: p.emplacement, cibleTexte: 'Posez la palette en', compteur: `P${p.numero}`, consigne: `Étiquette de ${nomEmplacement(p.emplacement)}` };
     }
     if (p) {
       const t = this.ticketDivise();
       const compteur = `${p.n - p.a_ranger}/${p.n}`;
       return t
-        ? { attendu: 'emplacement', cible: t.emplacement, cibleTexte: `Posez la ${this.nomColis(p, false)} en`, compteur, consigne: `Étiquette de ${nomEmplacement(t.emplacement)}` }
+        ? p.libre
+          ? { attendu: 'emplacement', cible: null, cibleTexte: '', compteur, consigne: "Étiquette de l'emplacement de votre choix" }
+          : { attendu: 'emplacement', cible: t.emplacement, cibleTexte: `Posez la ${this.nomColis(p, false)} en`, compteur, consigne: `Étiquette de ${nomEmplacement(t.emplacement)}` }
         : { attendu: 'ticket', cible: null, cibleTexte: '', compteur, consigne: `Ticket de la ${this.nomColis(p, false)} à ranger` };
     }
     const k = i?.carton_ouvert;
@@ -1245,6 +1263,7 @@ export class ReceptionPage implements ViewWillEnter {
   }
 
   ionViewWillEnter(): void {
+    void this.regles.charger(); // règles du web (étiquette non unique), gardées pour le travail sans réseau
     if (!this.choisi()) this.chargerListe();
   }
 
@@ -1425,10 +1444,12 @@ export class ReceptionPage implements ViewWillEnter {
     this.resultat.set({
       ...erreurLocale(new HttpErrorResponse({ status: 200 })),
       resultat: 'palette_terminee', couleur: entiere && !t.tampon ? 'vert' : 'orange', titre: `Palette ${t.numero} terminée`,
-      message: entiere
+      message: t.libre
+        ? `Rangement libre : posez ${entiere ? 'la palette sur l’emplacement vide de votre choix' : 'chaque ' + this.nomColis(t, false) + ' à la place de votre choix'}${t.type === 'bobine' ? ' au niveau 0 (blocs A à D)' : ''}, puis scannez l'étiquette.`
+        : entiere
         ? `Posez-la en ${nomEmplacement(t.emplacement)}${t.tampon ? ` (zone tampon : plus d’emplacement vide ${this.niveaux(t)})` : ''}, puis scannez l'étiquette.`
         : `Pas d'emplacement vide : rangez ${t.n > 1 ? 'ses ' + this.compte(t) + ' une par une' : 'sa ' + this.nomColis(t, false)} (ticket, puis emplacement).`,
-      emplacements_prevus: entiere && t.emplacement ? [{ code: t.emplacement, quantite: t.n }] : [],
+      emplacements_prevus: entiere && t.emplacement && !t.libre ? [{ code: t.emplacement, quantite: t.n }] : [],
     });
     this.retour.signaler(entiere && !t.tampon ? 'vert' : 'orange');
   }
@@ -1511,7 +1532,7 @@ export class ReceptionPage implements ViewWillEnter {
     }
     this.autreFamille.set(null);
     // Bobine : après le ticket vert, le code-barres « Quantity (Q) » du ticket blanc (marche aussi sans réseau)
-    if (quantite === undefined && this.estBobine(l.texte) && !this.controles.dejaEnAttente(l.texte, i.id)) {
+    if (quantite === undefined && this.estBobine(l.texte) && (this.etiquetteLibre(l.texte) || !this.controles.dejaEnAttente(l.texte, i.id))) {
       this.attendreBlanc(l, palette);
       return;
     }
@@ -1543,8 +1564,8 @@ export class ReceptionPage implements ViewWillEnter {
           this.retour.signaler('orange');
           return;
         }
-        // Ticket déjà gardé pendant la coupure : on le dit, sans le garder deux fois
-        if (this.controles.dejaEnAttente(l.texte, i.id)) {
+        // Ticket déjà gardé pendant la coupure : on le dit, sans le garder deux fois (sauf étiquette non unique)
+        if (!this.etiquetteLibre(l.texte) && this.controles.dejaEnAttente(l.texte, i.id)) {
           this.resultat.set(this.resultatGarde(l.texte, true));
           this.retour.signaler('rouge');
           return;
@@ -1571,6 +1592,10 @@ export class ReceptionPage implements ViewWillEnter {
       } else if (err.error?.code === 'quantite_blanche_requise') {
         // bobine que le téléphone ne connaissait pas (hors import) : le ticket blanc est demandé, puis ce scan continue
         this.attendreBlanc(l, pal);
+      } else if (err.error?.code === 'hors_catalogue') {
+        // hors import et absent du catalogue : rien n'est enregistré, le chef ajoute la référence dans Articles
+        this.resultat.set({ ...erreurLocale(err), titre: 'Référence à ajouter dans Articles' });
+        this.retour.signaler('rouge');
       } else {
         this.resultat.set(erreurLocale(err));
         this.retour.signaler('rouge');

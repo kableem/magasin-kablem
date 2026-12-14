@@ -19,6 +19,7 @@ import {
   libelleProduit,
 } from '../../services/reception';
 import { ToastService } from '../../services/toast';
+import { ImportStock } from './import-stock';
 import { HttpClient } from '@angular/common/http';
 import { AuthService, peutGererMagasin } from '../../services/auth';
 import {
@@ -43,7 +44,7 @@ const typeAttendu = (l: { type: string; palette_cosses_id?: number | null }) =>
 
 @Component({
   selector: 'app-stock',
-  imports: [FormsModule, DatePipe, RouterLink],
+  imports: [FormsModule, DatePipe, RouterLink, ImportStock],
   templateUrl: './stock.html',
   styleUrl: './stock.css',
 })
@@ -58,6 +59,8 @@ export class Stock implements OnInit {
   readonly estAdmin = computed(() => peutGererMagasin(this.auth.utilisateur()));
   // L'administrateur (seul) peut faire une sortie depuis le web sans donner de motif
   readonly estAdministrateur = computed(() => this.auth.utilisateur()?.role === 'admin');
+  // Import du stock (Excel) et « Vider tout le stock » : administrateur et chef de magasin
+  readonly peutImporterStock = computed(() => ['admin', 'chef_magasin'].includes(this.auth.utilisateur()?.role ?? ''));
 
   readonly types = TYPES_PRODUIT;
   readonly libelle = libelleProduit;
@@ -244,6 +247,45 @@ export class Stock implements OnInit {
     this.service.getParametres().subscribe((p) => {
       this.capaciteTampon.set(p.tampon_capacite);
     });
+  }
+
+  // Import du stock depuis le fichier Excel du magasin (administrateur) : tout le stock est remplacé
+  readonly importStockOuvert = signal(false);
+  readonly totalProduits = computed(() => this.lignes().reduce((s, l) => s + Number(l.quantite), 0));
+
+  // Une catégorie ajoutée depuis l'écran d'import (il reste ouvert pour la suivante)
+  apresAjoutCategorie(message: string): void {
+    this.toast.afficher(message);
+    this.charger();
+  }
+
+  // Vider tout le stock (administrateur), avant d'importer le fichier catégorie par catégorie
+  readonly viderOuvert = signal(false);
+  readonly vidage = signal(false);
+  texteVider = '';
+
+  viderStock(): void {
+    this.vidage.set(true);
+    this.http.post<{ message: string }>('/api/admin/import-stock/vider', { confirmation: this.texteVider }).subscribe({
+      next: (r) => {
+        this.vidage.set(false);
+        this.viderOuvert.set(false);
+        this.toast.afficher(r.message);
+        this.charger();
+        this.synchroniser(false);
+      },
+      error: (err: HttpErrorResponse) => {
+        this.vidage.set(false);
+        this.toast.afficher(err.error?.message ?? 'Vidage impossible', true);
+      },
+    });
+  }
+
+  apresImportStock(message: string): void {
+    this.importStockOuvert.set(false);
+    this.toast.afficher(message);
+    this.charger();
+    this.synchroniser(false);
   }
 
   private charger(): void {

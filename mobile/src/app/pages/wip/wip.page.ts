@@ -23,23 +23,26 @@ interface BobineLue {
   taille_bobine: 'petite' | 'moyenne' | 'grande';
   sortie_connue: boolean;
   deja_en_wip: string | null;
+  niveau_precedent: number | null; // niveau noté au dernier retour de ce colis
 }
 
 interface Bobine extends BobineLue {
-  pieces: number;
+  niveau: number;
 }
 
+// code null : rangement libre (page Règles), le magasinier pose où il veut et scanne l'emplacement
 interface Cible {
-  code: string;
-  nom: string;
+  code: string | null;
+  nom: string | null;
   message: string;
+  libre?: boolean;
 }
 
 const MAX_PAR_TAILLE = { petite: 6, moyenne: 2, grande: 1 };
 const TAILLES = { petite: 'petite', moyenne: 'moyenne', grande: 'grande' };
 
-// Retour WIP P1 (migration 053) : une bobine revient de la production, entamée. Ticket vert, puis la quantité
-// restante écrite à la main. Palette : plusieurs bobines d'une seule taille (comme l'import), « Terminer la palette ».
+// Retour WIP P1 (migration 053) : une bobine revient de la production, entamée. Ticket vert, puis son niveau
+// (1, 2 ou 3, migration 056 : le magasin ne connaît pas la quantité restante ; le niveau du dernier retour est proposé). Palette : plusieurs bobines d'une seule taille (comme l'import), « Terminer la palette ».
 // Bobine séparée : seule. L'application donne l'emplacement WIP P1 (niveau 0 des blocs E, F, G) : on y pose et on
 // scanne son étiquette ; seul celui-là est accepté.
 @Component({
@@ -61,7 +64,7 @@ const TAILLES = { petite: 'petite', moyenne: 'moyenne', grande: 'grande' };
       <app-scanner
         [actif]="!occupe() && !enSaisie()"
         [attendu]="cible() ? 'emplacement' : 'ticket'"
-        [consigne]="cible() ? 'Étiquette de ' + cible()!.nom : 'Ticket vert de la bobine'"
+        [consigne]="consigne()"
         [cible]="cible()?.code ?? null"
         [resultat]="resultat()"
         [compteur]="mode() === 'palette' && bobines().length ? bobines().length + ' / ' + maxPalette() : null"
@@ -69,27 +72,39 @@ const TAILLES = { petite: 'petite', moyenne: 'moyenne', grande: 'grande' };
       ></app-scanner>
 
       @if (enSaisie(); as b) {
-        <form class="saisie k-carte k-apparait" (ngSubmit)="validerQuantite()">
+        <div class="saisie k-carte k-apparait">
           <h2 class="mono">{{ b.reference }}</h2>
           <p class="info">Lot {{ b.lot }}{{ b.colis ? ' · colis ' + b.colis : '' }} · {{ tailles[b.taille_bobine] }} bobine{{ b.sortie_connue ? '' : ' · sortie inconnue de l\\'application' }}</p>
-          <label class="k-libelle" for="wip-qte">Quantité restante sur la bobine</label>
-          <input id="wip-qte" name="pieces" type="number" inputmode="numeric" min="1" [(ngModel)]="pieces" required autofocus />
+          <p class="k-libelle">Niveau de la bobine</p>
+          <div class="niveaux" role="radiogroup" aria-label="Niveau de la bobine">
+            @for (n of niveaux; track n) {
+              <button type="button" role="radio" [attr.aria-checked]="niveau() === n" [class.actif]="niveau() === n" (click)="niveau.set(n)">
+                {{ n }}
+                @if (b.niveau_precedent === n) { <small>comme avant</small> }
+              </button>
+            }
+          </div>
           @if (erreur()) {
             <p class="erreur">{{ erreur() }}</p>
           }
           <div class="boutons">
             <button type="button" class="secondaire" (click)="enSaisie.set(null)">Annuler</button>
-            <button type="submit" class="principal">{{ mode() === 'palette' ? 'Mettre sur la palette' : 'Où la poser ?' }}</button>
+            <button type="button" class="principal" [disabled]="!niveau()" (click)="validerNiveau()">{{ mode() === 'palette' ? 'Mettre sur la palette' : 'Où la poser ?' }}</button>
           </div>
-        </form>
+        </div>
       }
 
       @if (cible(); as c) {
         <section class="cible k-carte k-apparait">
           <ion-icon name="location-outline"></ion-icon>
           <div>
-            <small>Posez {{ mode() === 'palette' ? 'la palette' : 'la bobine' }} en</small>
-            <b class="k-etiquette">{{ c.nom }}</b>
+            @if (c.libre) {
+              <small>Rangement libre · place WIP P1 au choix</small>
+              <b class="k-etiquette">Niveau 0 · blocs E, F, G</b>
+            } @else {
+              <small>Posez {{ mode() === 'palette' ? 'la palette' : 'la bobine' }} en</small>
+              <b class="k-etiquette">{{ c.nom }}</b>
+            }
             <p>{{ c.message }}</p>
           </div>
         </section>
@@ -105,7 +120,7 @@ const TAILLES = { petite: 'petite', moyenne: 'moyenne', grande: 'grande' };
                   <b class="mono">{{ b.reference }}</b>
                   <small class="mono">lot {{ b.lot }}{{ b.colis ? ' · colis ' + b.colis : '' }}</small>
                 </span>
-                <span class="qte">{{ b.pieces }}</span>
+                <span class="qte">niveau {{ b.niveau }}</span>
                 @if (!cible()) {
                   <button type="button" class="retirer" (click)="retirer(i)" aria-label="Retirer cette bobine"><ion-icon name="close-outline"></ion-icon></button>
                 }
@@ -126,8 +141,8 @@ const TAILLES = { petite: 'petite', moyenne: 'moyenne', grande: 'grande' };
       } @else if (!enSaisie()) {
         <p class="aide">
           {{ mode() === 'palette'
-            ? 'Palette : scannez le ticket vert de chaque bobine et écrivez sa quantité restante (une seule taille par palette), puis « Terminer la palette ».'
-            : 'Bobine séparée : scannez son ticket vert et écrivez sa quantité restante ; l\\'application dit où la poser.' }}
+            ? 'Palette : scannez le ticket vert de chaque bobine et choisissez son niveau (1, 2 ou 3) ; une seule taille par palette, puis « Terminer la palette ».'
+            : 'Bobine séparée : scannez son ticket vert et choisissez son niveau (1, 2 ou 3) ; l\\'application dit où la poser.' }}
           Les bobines WIP P1 sortent toujours en premier.
         </p>
       }
@@ -142,7 +157,12 @@ const TAILLES = { petite: 'petite', moyenne: 'moyenne', grande: 'grande' };
     .saisie { border: 2px solid #c77a12; }
     .saisie h2 { margin: 0; font-size: 20px; color: var(--k-nuit); }
     .info { margin: 4px 0 0; font-size: 14px; color: var(--k-gris); }
-    .saisie input { width: 100%; min-height: 56px; padding: 0 12px; font: inherit; font-size: 24px; font-weight: 800; color: var(--k-nuit); background: var(--k-surface); border: 2px solid var(--k-bord); border-radius: 12px; }
+    .niveaux { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .niveaux button { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 64px; font: inherit; font-size: 28px; font-weight: 900; color: var(--k-nuit); background: var(--k-surface); border: 2px solid var(--k-bord); border-radius: 14px; }
+    .niveaux button small { font-size: 11px; font-weight: 700; color: var(--k-gris); }
+    .niveaux button.actif { color: #fff; background: #c77a12; border-color: #c77a12; }
+    .niveaux button.actif small { color: #fff; }
+    .principal:disabled { opacity: 0.45; }
     .erreur { margin: 10px 0 0; font-weight: 700; color: var(--k-erreur); }
     .boutons { display: flex; gap: 8px; margin-top: 14px; }
     .boutons button, .terminer { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 52px; font: inherit; font-size: 16px; font-weight: 800; border-radius: 14px; }
@@ -176,10 +196,16 @@ export class WipPage {
   readonly bobines = signal<Bobine[]>([]);
   readonly enSaisie = signal<BobineLue | null>(null);
   readonly cible = signal<Cible | null>(null);
+  readonly consigne = computed(() => {
+    const c = this.cible();
+    if (!c) return 'Ticket vert de la bobine';
+    return c.libre ? 'Étiquette de la place WIP P1 de votre choix' : `Étiquette de ${c.nom}`;
+  });
   readonly resultat = signal<ResultatControle | null>(null);
   readonly occupe = signal(false);
   readonly erreur = signal('');
-  pieces: number | null = null;
+  readonly niveaux = [1, 2, 3];
+  readonly niveau = signal<number | null>(null);
   private envoi = nouvelUuid();
 
   readonly occupeListe = computed(() => this.bobines().length > 0 || !!this.enSaisie() || !!this.cible());
@@ -206,7 +232,7 @@ export class WipPage {
     if (this.occupe() || this.enSaisie()) return;
     if (this.cible()) {
       if (estCodeEmplacement(l.texte)) void this.ranger(codeEmplacement(l.texte));
-      else this.signaler('orange', "Scannez l'emplacement", `Posez d'abord ${this.mode() === 'palette' ? 'la palette' : 'la bobine'} en ${this.cible()!.nom} et scannez son étiquette.`);
+      else this.signaler('orange', "Scannez l'emplacement", `Posez d'abord ${this.mode() === 'palette' ? 'la palette' : 'la bobine'} ${this.cible()!.libre ? 'où vous voulez' : 'en ' + this.cible()!.nom} et scannez son étiquette.`);
       return;
     }
     if (estCodeEmplacement(l.texte)) {
@@ -217,10 +243,8 @@ export class WipPage {
   }
 
   async lireTicket(qr: string): Promise<void> {
-    if (this.bobines().some((b) => b.qr === qr)) {
-      this.signaler('orange', 'Déjà sur la palette', 'Cette bobine est déjà scannée.');
-      return;
-    }
+    // même étiquette déjà sur la palette : étiquette en double (acceptée en mode test, refusée sinon par le serveur)
+    if (this.bobines().some((b) => b.qr === qr) && !(await this.confirmer('Étiquette déjà scannée', 'Cette étiquette est déjà sur la palette. Est-ce une autre bobine avec la même étiquette ?'))) return;
     this.occupe.set(true);
     this.retour.lu();
     try {
@@ -236,7 +260,7 @@ export class WipPage {
       }
       this.occupe.set(false);
       if (b.deja_en_wip && !(await this.confirmer('Déjà en WIP P1', `Ce ticket est déjà en WIP P1 (${b.deja_en_wip}). Ajouter quand même ?`))) return;
-      this.pieces = null;
+      this.niveau.set(b.niveau_precedent); // le niveau du dernier retour est proposé
       this.erreur.set('');
       this.enSaisie.set(b);
       this.retour.signaler('vert');
@@ -254,18 +278,18 @@ export class WipPage {
     return (await alerte.onDidDismiss()).role === 'confirm';
   }
 
-  validerQuantite(): void {
+  validerNiveau(): void {
     const b = this.enSaisie();
-    const pieces = Number(this.pieces);
+    const niveau = this.niveau();
     if (!b) return;
-    if (!Number.isInteger(pieces) || pieces < 1) {
-      this.erreur.set('Écrivez la quantité restante (un nombre entier, au moins 1).');
+    if (!niveau) {
+      this.erreur.set('Choisissez le niveau de la bobine (1, 2 ou 3).');
       return;
     }
     this.enSaisie.set(null);
-    this.bobines.update((l) => [...l, { ...b, pieces }]);
+    this.bobines.update((l) => [...l, { ...b, niveau }]);
     if (this.mode() === 'separee') void this.demanderPlace();
-    else this.signaler('vert', `${b.reference} sur la palette`, `${pieces} restant. Bobine suivante, ou « Terminer la palette ».`);
+    else this.signaler('vert', `${b.reference} sur la palette`, `Niveau ${niveau}. Bobine suivante, ou « Terminer la palette ».`);
   }
 
   retirer(i: number): void {
@@ -277,7 +301,7 @@ export class WipPage {
   }
 
   private corps() {
-    return { mode: this.mode(), bobines: this.bobines().map((b) => ({ qr: b.qr, pieces: b.pieces })) };
+    return { mode: this.mode(), bobines: this.bobines().map((b) => ({ qr: b.qr, niveau: b.niveau })) };
   }
 
   async demanderPlace(): Promise<void> {

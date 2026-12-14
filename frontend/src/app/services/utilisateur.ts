@@ -4,7 +4,8 @@ import { Observable } from 'rxjs';
 
 // filiste (2026-12-03) : la production, sur le mobile seulement (demandes de matériel au magasin)
 // gestion_stock (2026-12-09) : compte séparé, mobile seulement, pour scanner le stock réel du magasin (plusieurs téléphones à la fois)
-export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock';
+// inventaire (2026-12-10) : web (page Inventaire seulement) et mobile (comptage des bobines)
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'inventaire';
 
 export interface Utilisateur {
   id?: number;
@@ -25,6 +26,7 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   magasinier: 'Magasinier',
   filiste: 'Filiste',
   gestion_stock: 'Gestion de stock',
+  inventaire: 'Inventaire',
 };
 
 @Injectable({ providedIn: 'root' })

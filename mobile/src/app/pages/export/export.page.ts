@@ -247,7 +247,7 @@ import {
                   <small>reçu le {{ l.date_reception | date: 'dd/MM/yyyy' }}</small>
                   @if (l.wip) {
                     <!-- bobine WIP P1 (niveau 0 des blocs E à G) : toujours sortie en premier -->
-                    <small class="wip">WIP P1 · en premier</small>
+                    <small class="wip">WIP P1{{ l.niveau_wip ? ' · niveau ' + l.niveau_wip : '' }} · en premier</small>
                   }
                   @if (l.hors_fifo) {
                     <small class="hors-fifo">hors FIFO</small>

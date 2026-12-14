@@ -314,7 +314,9 @@ function proposerPlan(
 // Vérifie un plan [{ id, emplacement, quantite }] (éventuellement modifié par l'administrateur) :
 // chaque ligne doit être entièrement rangée, et chaque unité respecter les règles.
 // Renvoie un message d'erreur ou null.
-function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon) {
+// libres : familles en « rangement libre » (page Règles) : pour elles, places bloquées, places WIP et niveaux
+// d'une autre famille acceptés ; partage et capacité des palettes toujours contrôlés.
+function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon, { libres = [] } = {}) {
   const parId = new Map(lignesARanger.map((l) => [l.id, l]));
   const contenu = etatMagasin(lignesRangees);
   const totaux = new Map();
@@ -333,13 +335,14 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon) {
         : `L'emplacement ${emplacement} n'existe pas dans le magasin`;
     }
     const e = lireCode(emplacement);
-    if (e && typeEmplacement(emplacement) === 'bloque') {
+    const libre = ligne.type !== 'bobine' && libres.includes(typeAttendu(ligne)); // bobines : zone standard gardée
+    if (e && !libre && typeEmplacement(emplacement) === 'bloque') {
       return `On ne pose rien en ${emplacement} : ${EMPLACEMENTS_BLOQUES.get(emplacement)}`;
     }
-    if (e && typeEmplacement(emplacement) === 'bobine_wip') {
+    if (e && !libre && typeEmplacement(emplacement) === 'bobine_wip') {
       return `${emplacement} (bloc ${e.bloc}, niveau 0) sert aux bobines WIP P1 : les bobines des imports vont dans les blocs A à D`;
     }
-    if (e && typeEmplacement(emplacement) !== typeAttendu(ligne)) {
+    if (e && !libre && typeEmplacement(emplacement) !== typeAttendu(ligne)) {
       if (ligne.type === 'cosse' && ligne.palette_cosses_id) {
         return `Une palette de cartons de cosses se range ${AU_NIVEAU.carton_cosse}, pas en ${emplacement}`;
       }

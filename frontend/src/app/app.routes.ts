@@ -6,13 +6,15 @@ import { Export } from './pages/export/export';
 import { Reclamations } from './pages/reclamations/reclamations';
 import { EmplacementTest } from './pages/emplacement-test/emplacement-test';
 import { Utilisateurs } from './pages/utilisateurs/utilisateurs';
+import { Regles } from './pages/regles/regles';
 import { Articles } from './pages/articles/articles';
 import { inject } from '@angular/core';
 import { AuthService } from './services/auth';
 import { TableauDeBordPage } from './pages/tableau-de-bord/tableau-de-bord';
 import { Journal } from './pages/journal/journal';
 import { Identification } from './pages/identification/identification';
-import { adminGuard, authGuard, gestionnaireGuard, inviteGuard, pageAccueil } from './guards/auth-guard';
+import { Inventaire } from './pages/inventaire/inventaire';
+import { adminGuard, authGuard, gestionnaireGuard, inventaireGuard, inviteGuard, pageAccueil } from './guards/auth-guard';
 
 export const routes: Routes = [
   { path: '', redirectTo: () => pageAccueil(inject(AuthService)).slice(1), pathMatch: 'full' },
@@ -38,6 +40,10 @@ export const routes: Routes = [
   { path: 'emplacement-test', redirectTo: 'emplacements' },
   // code fournisseur → code Kablem (comptes du magasin)
   { path: 'identification', component: Identification, canActivate: [authGuard], title: 'Identification · Magasin Kablem' },
+  // inventaire des bobines (migration 054) : rôle « inventaire » et administrateur
+  { path: 'inventaire', component: Inventaire, canActivate: [authGuard, inventaireGuard], title: 'Inventaire · Magasin Kablem' },
+  // règles de l'application (administrateur) : étiquette non unique par opération et famille
+  { path: 'regles', component: Regles, canActivate: [authGuard, adminGuard], title: 'Règles · Magasin Kablem' },
   {
     path: 'utilisateurs',
     component: Utilisateurs,

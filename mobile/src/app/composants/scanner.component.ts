@@ -1,7 +1,7 @@
 import { EmplPipe, NumerosPipe } from './empl.pipe';
 import { Component, ElementRef, OnDestroy, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { IonIcon, IonSpinner } from '@ionic/angular/standalone';
-import { BrowserMultiFormatOneDReader, BrowserQRCodeReader } from '@zxing/browser';
+import { BrowserMultiFormatOneDReader, BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { addIcons } from 'ionicons';
 import { CameraService } from '../services/camera.service';
@@ -53,8 +53,9 @@ function detecteurNatif(barres = false): Promise<DetecteurNatif | null> {
       const BD = (window as unknown as { BarcodeDetector?: { new (o: { formats: string[] }): DetecteurNatif; getSupportedFormats(): Promise<string[]> } }).BarcodeDetector;
       if (!BD) return null;
       const dispo = await BD.getSupportedFormats();
-      const formats = (barres ? ['code_39', 'code_128', 'qr_code'] : ['qr_code']).filter((f) => dispo.includes(f));
-      if (!formats.length || (barres ? !formats.some((f) => f !== 'qr_code') : false)) return null;
+      // QR et DataMatrix (étiquettes « ACCETTATO / Codice » de l'autre application du magasin : même contenu qu'un ticket vert)
+      const formats = (barres ? ['code_39', 'code_128', 'qr_code', 'data_matrix'] : ['qr_code', 'data_matrix']).filter((f) => dispo.includes(f));
+      if (!formats.includes('qr_code') || (barres && !formats.some((f) => f.startsWith('code_')))) return null;
       return new BD({ formats });
     } catch {
       return null;
@@ -97,7 +98,7 @@ function detecteurNatif(barres = false): Promise<DetecteurNatif | null> {
         <div class="etat-camera" [attr.data-etat]="erreur() ? 'erreur' : demarrage() ? 'ouverture' : !actif() ? 'verif' : 'prete'" role="status">
           <span class="voyant"></span>
           <ion-icon name="camera-outline"></ion-icon>
-          <span class="etat-texte">{{ erreur() ? 'Caméra indisponible' : demarrage() ? 'Ouverture de la caméra…' : !actif() ? 'Vérification…' : attendu() === 'quantite' ? 'Caméra prête : visez le code-barres' : 'Caméra prête : visez le QR' }}</span>
+          <span class="etat-texte">{{ erreur() ? 'Caméra indisponible' : demarrage() ? 'Ouverture de la caméra…' : !actif() ? 'Vérification…' : (attendu() === 'quantite' || attendu() === 'reference') ? 'Caméra prête : visez le code-barres' : 'Caméra prête : visez le QR' }}</span>
         </div>
         <button type="button" class="masquer" (click)="masquer()" aria-label="Masquer le scanner pour voir tout l'écran">
           <ion-icon name="eye-off-outline"></ion-icon> Masquer
@@ -110,7 +111,7 @@ function detecteurNatif(barres = false): Promise<DetecteurNatif | null> {
         <video #video playsinline muted></video>
 
         @if (!erreur() && !demarrage()) {
-          <div class="cadre" [class.pause]="attente()">
+          <div class="cadre" [class.pause]="attente()" [class.large]="barres()">
             <i class="coin hg"></i><i class="coin hd"></i><i class="coin bg"></i><i class="coin bd"></i>
             @if (actif() && !attente()) {
               <span class="laser"></span>
@@ -188,6 +189,9 @@ function detecteurNatif(barres = false): Promise<DetecteurNatif | null> {
     .suspendu video { filter: brightness(0.55); }
     .cadre { position: absolute; top: 50%; left: 50%; height: 64%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 16px; box-shadow: 0 0 0 999px rgba(5, 13, 34, 0.42); transition: opacity 0.2s; }
     .cadre.pause { opacity: 0.55; }
+    /* code-barres du ticket blanc (long) : bande large, ligne rouge fixe au milieu */
+    .cadre.large { width: 94%; height: 36%; aspect-ratio: auto; }
+    .cadre.large .laser { left: 3%; right: 3%; top: calc(50% - 1.5px); animation: none; }
     .coin { position: absolute; width: 30px; height: 30px; border: 5px solid #fff; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4)); }
     .hg { top: -2px; left: -2px; border-right: 0; border-bottom: 0; border-radius: 16px 0 0 0; }
     .hd { top: -2px; right: -2px; border-left: 0; border-bottom: 0; border-radius: 0 16px 0 0; }
@@ -270,17 +274,24 @@ export class ScannerComponent implements OnDestroy {
   readonly actif = input(true);
   readonly consigne = input('Visez le QR code');
   // Ce que l'on attend : un ticket produit, une étiquette d'emplacement, n'importe quel QR,
-  // ou la quantité du ticket blanc du fournisseur (bobines : code-barres linéaire « Quantity (Q) »)
-  readonly attendu = input<'ticket' | 'emplacement' | 'quantite' | 'tout'>('tout');
+  // ou la quantité du ticket blanc du fournisseur (bobines : code-barres linéaire « Quantity (Q) »),
+  // ou sa référence (code-barres « Part No (P) », inventaire des bobines)
+  readonly attendu = input<'ticket' | 'emplacement' | 'quantite' | 'reference' | 'tout'>('tout');
   readonly cible = input<string | null>(null);
   readonly cibleTexte = input('Allez en');
   readonly compteur = input<string | null>(null);
   readonly resultat = input<ResultatControle | null>(null);
   readonly fixe = input(true);
   readonly lecture = output<Lecture>();
+  // code-barres linéaire attendu (ticket blanc) : cadre en bande large
+  readonly barres = computed(() => this.attendu() === 'quantite' || this.attendu() === 'reference');
 
   private video = viewChild<ElementRef<HTMLVideoElement>>('video');
-  private lecteur = new BrowserQRCodeReader(new Map([[DecodeHintType.TRY_HARDER, true]]));
+  // QR et DataMatrix (étiquettes « ACCETTATO / Codice »)
+  private lecteur = new BrowserMultiFormatReader(new Map<DecodeHintType, unknown>([
+    [DecodeHintType.TRY_HARDER, true],
+    [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.QR_CODE, BarcodeFormat.DATA_MATRIX]],
+  ]));
   private natif: DetecteurNatif | null = null;
   // codes-barres linéaires (ticket blanc) : lecteur natif, sinon zxing
   private lecteurBarres = new BrowserMultiFormatOneDReader(new Map<DecodeHintType, unknown>([
@@ -477,6 +488,12 @@ export class ScannerComponent implements OnDestroy {
     const eh = video.clientHeight;
     if (!vw || !vh || !ew || !eh) return null;
     const echelle = Math.max(ew / vw, eh / vh);
+    if (this.barres()) {
+      // bande large (code-barres) : 94 % de la largeur, 36 % de la hauteur du viseur
+      const l = (ew * 0.94) / echelle;
+      const h = (eh * 0.36) / echelle;
+      return { x: (vw - l) / 2, y: (vh - h) / 2, l, h };
+    }
     const cote = (eh * CADRE) / echelle;
     return { x: (vw - cote) / 2, y: (vh - cote) / 2, l: cote, h: cote };
   }
@@ -485,7 +502,7 @@ export class ScannerComponent implements OnDestroy {
   private async lireCadre(video: HTMLVideoElement): Promise<string | null> {
     const zone = this.zoneCadre(video);
     if (!zone) return null;
-    const barres = this.attendu() === 'quantite';
+    const barres = this.barres();
     const natif = barres ? this.natifBarres : this.natif;
     // 1. Lecteur natif : tous les QR de l'image avec leur position, on garde celui du cadre le plus proche du centre
     if (natif) {
@@ -522,7 +539,8 @@ export class ScannerComponent implements OnDestroy {
 
   // Décode une zone de l'image de la caméra ; renvoie le texte et le centre du QR (pixels de la vidéo)
   private decoder(video: HTMLVideoElement, z: Zone, barres = false): Trouve | null {
-    const k = Math.min(1, COTE_MAX / Math.max(z.l, z.h));
+    // code-barres : pleine résolution (barres fines d'une référence longue), sinon image réduite (plus rapide)
+    const k = barres ? 1 : Math.min(1, COTE_MAX / Math.max(z.l, z.h));
     const toile = this.toile;
     toile.width = Math.max(1, Math.round(z.l * k));
     toile.height = Math.max(1, Math.round(z.h * k));
@@ -585,6 +603,8 @@ export class ScannerComponent implements OnDestroy {
     if (this.attendu() === 'emplacement' && ressembleTicket(texte)) return "C'est un ticket produit : visez l'étiquette de l'emplacement";
     if (this.attendu() === 'quantite' && ressembleTicket(texte)) return 'Ticket vert déjà lu : visez le code-barres « Quantity (Q) » du ticket blanc';
     if (this.attendu() === 'quantite' && !lireQuantiteBlanche(texte)) return "Ce n'est pas la quantité : visez le code-barres sous « Quantity (Q) » du ticket blanc";
+    if (this.attendu() === 'reference' && ressembleTicket(texte)) return 'Ticket vert déjà lu : visez le code-barres de la référence « Part No (P) » du ticket blanc';
+    if (this.attendu() === 'reference' && lireQuantiteBlanche(texte) && !/^P/i.test(texte)) return "C'est la quantité : visez le code-barres de la référence « Part No (P) » du ticket blanc";
     return null;
   }
 

@@ -30,6 +30,7 @@ import {
   emplacementTampon,
   estTampon,
   typeDuNiveau,
+  horsZone,
   BLOCS_CARTONS_COSSES,
   BLOCS,
   TOUS_LES_EMPLACEMENTS,
@@ -99,6 +100,38 @@ export class EmplacementTest implements OnInit {
 
   readonly erreurRecherche = signal('');
 
+  // Règle « rangement libre » (page Règles) : familles sans zone imposée. Active : le plan montre le contenu réel, sans
+  // couleur de zone pour ces familles. Décochée : les produits hors de leur zone sont en rouge « à déplacer ».
+  readonly rangementLibre = signal<string[]>([]);
+  private readonly parCode = new Map(TOUS_LES_EMPLACEMENTS.map((e) => [e.code, e]));
+  readonly aDeplacer = computed(() => {
+    const libres = this.rangementLibre();
+    return [...this.occupation()]
+      .filter(([code, lignes]) => {
+        const e = this.parCode.get(code);
+        return !!e && horsZone(e, lignes, libres);
+      })
+      .map(([code]) => code)
+      .sort((a, b) => a.localeCompare(b));
+  });
+  readonly codesADeplacer = computed(() => new Set(this.aDeplacer()));
+  readonly libellesLibres = computed(() =>
+    this.rangementLibre().filter((f) => f !== 'bobine').map((f) => ({ bobine: 'bobines', cosse: 'cosses séparées', carton_cosse: 'cartons de cosses', connecteur: 'connecteurs' })[f] ?? f).join(', ')
+  );
+
+  niveauImpose(bloc: string, niveau: number): boolean {
+    const type = this.typeNiveau(bloc, niveau);
+    return type === 'bobine' || !this.rangementLibre().includes(type); // bobines : zone standard toujours
+  }
+
+  allerA(code: string): void {
+    const e = this.parCode.get(code);
+    if (!e) return;
+    if (this.filtreBloc() && this.filtreBloc() !== e.bloc) this.filtreBloc.set(e.bloc);
+    this.choisir(e);
+    setTimeout(() => this.hote.nativeElement.querySelector(`[data-code="${code}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' }));
+  }
+
   // « Ranger le magasin » : déplacements faits aujourd'hui par les magasiniers (pastille de l'onglet)
   readonly deplacementsDuJour = signal<number | null>(null);
 
@@ -117,6 +150,7 @@ export class EmplacementTest implements OnInit {
       }
     );
     this.chargerHistorique();
+    this.stockService.getRangementLibre().subscribe({ next: (r) => this.rangementLibre.set(r.rangement_libre ?? []), error: () => {} });
     this.stockService.getParametres().subscribe((p) => {
       this.capaciteTampon.set(p.tampon_capacite);
       this.saisieCapacite.set(p.tampon_capacite);
@@ -415,7 +449,7 @@ export class EmplacementTest implements OnInit {
 
   libelleNiveau(niveau: number, bloc: string): string {
     const usage = { bobine: 'bobines', cosse: 'cosses séparées', carton_cosse: 'cartons de cosses', connecteur: 'connecteurs' }[this.typeNiveau(bloc, niveau)];
-    return `${niveau === 0 ? 'Niveau 0 (sol)' : `Niveau ${niveau}`} · ${usage}`;
+    return `${niveau === 0 ? 'Niveau 0 (sol)' : `Niveau ${niveau}`} · ${usage}${this.niveauImpose(bloc, niveau) ? '' : ' (rangement libre : pas imposé)'}`;
   }
 
   // « 00 à 10 » (façade 1), « 11 à 21 » (façade 2) ; bloc E : 00 à 13 et 14 à 27

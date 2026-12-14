@@ -11,7 +11,9 @@
 // Formats simples acceptés aussi (saisie manuelle, anciens essais) — un ticket par lot :
 //   - JSON :            {"reference":"F0411","lotto":"202613252","qta":3}
 //   - clé = valeur :    REF:F0411;LOTTO:202613252;QTA:3
-//   - valeurs seules :  F0411;202613252;3   (référence, lot, quantité)
+//   - valeurs seules :  F0411;202613252;3   (référence, lot, quantité) ou CFLRYAT20035503500T;12174;202409760
+//                       (référence, quantité, lot) : des deux nombres, le lot est le plus long
+// Autres étiquettes au format du fournisseur : « ETICHETTA X83;40000;2;2026;1 » (lot de 4 chiffres).
 
 const { codeDuNumero } = require('./plan');
 
@@ -47,7 +49,7 @@ function complet(t) {
 function ticketColis(morceaux) {
   if (morceaux.length !== 5) return null;
   const [ref, confection, colis, lot, suffixe] = morceaux;
-  if (!estReference(ref) || !/^\d{5,12}$/.test(lot) || !/^\d{1,6}$/.test(colis) || !/^\d{1,4}$/.test(suffixe)) return null;
+  if (!estReference(ref) || !/^\d{4,12}$/.test(lot) || !/^\d{1,6}$/.test(colis) || !/^\d{1,4}$/.test(suffixe)) return null;
   const reference = ref.toUpperCase().replace(/\s+/g, ' ');
   return {
     reference,
@@ -103,10 +105,24 @@ function lireTicket(texte) {
     return complet(t);
   }
 
-  // valeurs seules, dans l'ordre référence, lot, quantité
-  if (morceaux.length === 3) return complet({ reference: morceaux[0], lot: morceaux[1], quantite: morceaux[2] });
+  // valeurs seules : référence, puis le lot et la quantité dans un ordre ou l'autre (le lot est le nombre le plus long)
+  if (morceaux.length === 3) {
+    const [reference, a, b] = morceaux;
+    const chiffres = (x) => (/^\d+$/.test(x) ? x.length : 0);
+    const lotEnDernier = chiffres(b) > chiffres(a) && lireQuantite(a);
+    return complet({ reference, lot: lotEnDernier ? b : a, quantite: lotEnDernier ? a : b });
+  }
   return null;
 }
+
+// Mode test (étiquette unique désactivée) : seulement la référence, la quantité et le lot ; le n° de colis et le
+// suffixe du lot, qui rendent l'étiquette unique, sont ignorés. Une étiquette = un colis.
+function sansUnicite(t) {
+  if (!t) return t;
+  return { reference: t.reference, lot: t.lot, quantite: 1, confection: t.confection ?? t.quantite, colis: null, suffixe: null, cle: null };
+}
+// Lot de la base sans son suffixe (« 202613167-1 » → « 202613167 »)
+const lotSansSuffixe = (lot) => String(lot ?? '').trim().replace(/-\d{1,4}$/, '');
 
 // QR « Codice Articolo » du ticket : la référence seule (ex. « F0391 »)
 const estQrArticle = (texte) => estReference(String(texte ?? '').trim());
@@ -148,4 +164,4 @@ function messageIllisible(texte) {
   return 'Ce QR n\'est pas un ticket vert lisible (référence, lot, colis). Rescannez le QR du bas du ticket vert.';
 }
 
-module.exports = { lireTicket, lireEmplacement, lireQuantite, estQrArticle, lotsDuTicket, memeLot, messageIllisible };
+module.exports = { sansUnicite, lotSansSuffixe, lireTicket, lireEmplacement, lireQuantite, estQrArticle, lotsDuTicket, memeLot, messageIllisible };

@@ -3,7 +3,7 @@ import { codeDuNumero, estCodeValide } from './plan';
 
 // filiste (migration 048) : la production, sur le mobile seulement ; il demande du matériel au magasin
 // gestion_stock (migration 052) : compte séparé pour scanner le stock réel du magasin (session Gestion de stock)
-export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock';
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'inventaire';
 
 export interface Utilisateur {
   id: number;
@@ -24,6 +24,7 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   magasinier: 'Magasinier',
   filiste: 'Filiste',
   gestion_stock: 'Gestion de stock',
+  inventaire: 'Inventaire',
 };
 
 // Demande de matériel du filiste (migration 048)
@@ -108,7 +109,8 @@ export interface ResultatControle {
 }
 
 export interface SuggestionRangement {
-  code: string;
+  code: string | null; // null : rangement libre (page Règles), l'emplacement de son choix
+  libre?: boolean;
   quantite: number; // produits prévus à cet emplacement
   ranges: number; // déjà posés
   niveau: number | null;
@@ -173,6 +175,7 @@ export interface LignePreparation {
   pieces_approx?: boolean;
   hors_fifo?: boolean; // pris par l'administrateur à la place du produit proposé par le FIFO
   wip?: boolean; // bobine WIP P1 (niveau 0 des blocs E à G) : sortie avant le FIFO
+  niveau_wip?: string | null; // niveau de la bobine WIP P1 (« 2 », ou « 1 et 3 »), noté à son retour
 }
 
 export interface PreparationExport {
@@ -520,6 +523,7 @@ export interface PaletteReception {
   n: number;
   pleine: boolean;
   a_ranger: number;
+  libre?: boolean; // rangement libre (page Règles) : emplacement au choix du magasinier
   bobines: BobinePalette[];
   tampon?: boolean;
   motif?: string | null;

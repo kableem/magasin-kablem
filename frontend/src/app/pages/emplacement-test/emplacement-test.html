@@ -56,6 +56,24 @@
 }
 
 @if (onglet() === 'plan') {
+<!-- Règle « rangement libre » (page Règles) : active, ou produits à remettre dans leur zone -->
+@if (rangementLibre().length) {
+  <div class="bandeau-regle libre">
+    <strong>Rangement libre actif</strong> : l'application ne propose pas d'emplacement, les magasiniers choisissent.
+    @if (libellesLibres()) { Zones pas imposées pour les {{ libellesLibres() }}. }
+    @if (rangementLibre().includes('bobine')) { Bobines : place au choix, mais toujours au niveau 0 (blocs A à D) et en WIP P1 pour les retours. }
+  </div>
+}
+@if (aDeplacer().length) {
+  <div class="bandeau-regle a-deplacer">
+    <strong>{{ aDeplacer().length }} emplacement{{ aDeplacer().length > 1 ? 's' : '' }} à déplacer</strong>
+    (produit hors de sa zone, en rouge sur le plan) :
+    @for (c of aDeplacer().slice(0, 40); track c) {
+      <button type="button" (click)="allerA(c)">{{ nom(c) }}</button>
+    }
+    @if (aDeplacer().length > 40) { <span>… et {{ aDeplacer().length - 40 }} autre(s)</span> }
+  </div>
+}
 <!-- Choix de la vue, du bloc + recherche d'un code -->
 <section class="carte barre">
   <div class="choix-vue" role="group" aria-label="Type de vue">
@@ -106,6 +124,7 @@
     [selection]="selection()"
     [blocFocus]="filtreBloc()"
     [capaciteTampon]="capaciteTampon()"
+    [rangementLibre]="rangementLibre()"
     (choisir)="choisir($event)"
   />
 } @else {
@@ -134,7 +153,7 @@
           <div class="defilement">
             <div class="rayonnage" [class.mur]="b.contreMur">
               @for (n of f.niveaux; track n.niveau) {
-                <div class="niveau" [attr.data-niveau-type]="typeNiveau(b.lettre, n.niveau)">
+                <div class="niveau" [attr.data-niveau-type]="niveauImpose(b.lettre, n.niveau) ? typeNiveau(b.lettre, n.niveau) : null" [class.libre]="!niveauImpose(b.lettre, n.niveau)">
                   <span class="num-niveau" [attr.title]="libelleNiveau(n.niveau, b.lettre)">{{ n.niveau }}</span>
                   <div class="cases" [style.--nb-cases]="b.nbEmplacements">
                     @for (e of n.emplacements; track e.code) {
@@ -144,10 +163,11 @@
                         [attr.data-code]="e.code"
                         [class.choisie]="selection()?.code === e.code"
                         [class.occupee]="contenu(e.code)"
+                        [class.hors-zone]="codesADeplacer().has(e.code)"
                         [attr.data-type]="contenu(e.code)?.type"
                         [attr.data-carton]="famillePalette(e.code)"
                         [attr.data-etat]="etat(e.code)"
-                        [attr.title]="(numerosMagasin.has(e.code) ? nom(e.code) + ' (' + e.code + ')' : e.code) + ' · ' + libelleEtat[etat(e.code)]"
+                        [attr.title]="(numerosMagasin.has(e.code) ? nom(e.code) + ' (' + e.code + ')' : e.code) + ' · ' + libelleEtat[etat(e.code)] + (codesADeplacer().has(e.code) ? ' · à déplacer : hors de sa zone' : '')"
                         (click)="choisir(e)"
                         [attr.aria-label]="'Emplacement ' + e.code"
                       >

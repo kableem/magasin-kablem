@@ -14,7 +14,9 @@ const express = require('express');
 const db = require('../db');
 const R = require('../rangement');
 const { verrouillerStock, libererStock } = require('../verrou-stock');
-const { poserQuantite } = require('./stock');
+const { poserQuantite, occupation } = require('./stock');
+const { rangementLibre, familleDe } = require('../regles');
+const { capaciteTampon } = require('../parametres');
 const { receptionPrecedenteNonTerminee, messageOrdreReception } = require('./imports');
 const { bobinesPalette, vuePalette, placerPalette, typePalette, nommer } = require('../palettes');
 const { modeReception } = require('../parametres');
@@ -174,6 +176,25 @@ router.post('/:id/ranger', operation('rangement', async (connexion, req) => {
   const aPoser = (await bobinesPalette(connexion, p.id)).filter((b) => b.emplacement && !b.range);
   const premiere = aPoser[0];
   const base = { reference: premiere?.reference ?? null, lot: premiere?.lot ?? null, import_id: p.import_id, palette_id: p.id, emplacement_scanne: code };
+  // Rangement libre (page Règles) : la palette entière va sur l'emplacement vide choisi par le magasinier
+  const libres = await rangementLibre(connexion);
+  if (libres.includes(typePalette(p)) && code && code !== p.emplacement) {
+    const refusLibre = !R.emplacementValide(code, await capaciteTampon(connexion))
+      ? "Ce QR ne correspond à aucun emplacement du magasin."
+      : typePalette(p) === 'bobine' && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine'
+        ? `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}.`
+      : (await occupation(connexion, true)).find((l) => l.emplacement === code && Number(l.quantite) > 0 && !(l.reserve && libres.includes(familleDe(l))))
+        ? `${code} n'est pas vide : une palette entière se pose sur un emplacement vide. Choisissez-en un autre.`
+        : null;
+    if (refusLibre) {
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', {
+        ...base, reception_id: premiere?.reception_id ?? null, message: `${refusLibre} Rien n'est enregistré.`,
+      });
+    }
+    await connexion.query('UPDATE affectations_colis SET emplacement = ? WHERE palette_id = ? AND range_le IS NULL', [code, p.id]);
+    await connexion.query('UPDATE palettes_reception SET emplacement = ? WHERE id = ?', [code, p.id]);
+    p.emplacement = code;
+  }
   if (code !== p.emplacement) {
     return enregistrer(connexion, req, 'rangement', 'faux_emplacement', {
       ...base, emplacement_scanne: code ?? String(req.body.emplacement ?? '').slice(0, 20), reception_id: premiere?.reception_id ?? null,

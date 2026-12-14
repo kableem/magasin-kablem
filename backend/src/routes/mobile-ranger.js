@@ -22,6 +22,7 @@ const { enregistrer, operation } = require('./mobile').outils;
 const C = require('../cartons');
 const P = require('../palettes-cosses');
 const K = require('../deplacer-cartons');
+const { rangementLibre, familleDe } = require('../regles');
 
 const router = express.Router();
 const refus = (status, message) => Object.assign(new Error(message), { status });
@@ -100,16 +101,18 @@ async function colisSorti(connexion, cle) {
 
 // La destination peut-elle recevoir ces produits (règles du magasin, stock et places réservées) ?
 // Les produits déplacés quittent d'abord leur place de départ. Renvoie le refus en clair, ou null.
+// Rangement libre (page Règles) : pour les familles cochées, toute place du magasin (zones non imposées) ; capacité contrôlée.
 async function refusDestination(connexion, produits, vers, retirer) {
   const { capaciteTampon: capacite } = await parametresRangement(connexion);
+  const libres = await rangementLibre(connexion);
   const etat = (await occupation(connexion, true))
-    .filter((l) => l.emplacement)
+    .filter((l) => l.emplacement && !(l.reserve && libres.includes(familleDe(l))))
     .map((l) => {
       const retire = retirer.get(l.id) ?? 0;
       return retire ? { ...l, quantite: Number(l.quantite) - retire } : l;
     })
     .filter((l) => Number(l.quantite) > 0);
-  return R.verifierPlan(produits.map((p) => ({ id: p.id, emplacement: vers, quantite: p.quantite })), produits, etat, capacite);
+  return R.verifierPlan(produits.map((p) => ({ id: p.id, emplacement: vers, quantite: p.quantite })), produits, etat, capacite, { libres });
 }
 
 async function deplacer(connexion, ligne, depuis, vers, quantite) {

@@ -13,15 +13,16 @@
 // de la même référence. Le produit scanné remplace autant de produits du parcours FIFO (les plus récents
 // d'abord) ; la prise et la sortie sont marquées « hors FIFO ». Les autres rôles gardent le FIFO imposé.
 const express = require('express');
-const { piecesParLigne, piecesDe } = require('../pieces');
+const { piecesParLigne, piecesDe, niveauxWip } = require('../pieces');
 const db = require('../db');
 const R = require('../rangement');
 const { estPlaceWip } = require('../plan');
 const { lignesEnStock } = require('./stock');
 const { capaciteTampon } = require('../parametres');
+const { etiquetteLibre } = require('../regles');
 const { estGestionnaire } = require('../middleware/auth');
 const { calculerSortie, enregistrerSortie, lireDemande, DESTINATIONS } = require('./exports');
-const { lireTicket, lireEmplacement, memeLot, messageIllisible } = require('../ticket');
+const { lireTicket, lireEmplacement, memeLot, messageIllisible, sansUnicite, lotSansSuffixe } = require('../ticket');
 const { verrouillerStock, libererStock } = require('../verrou-stock');
 const { outils } = require('./mobile');
 const { expirerPreparations, retirerReserves } = require('../reservations');
@@ -61,9 +62,11 @@ async function chargerPreparation(connexion, id, verrou = false) {
   );
   // pièces des colis à prendre (visibilité seulement : la sortie se compte en colis)
   const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
+  const niveaux = await niveauxWip(connexion, lignes.map((l) => l.reception_id)); // bobines WIP P1 : niveau 1, 2 ou 3
   const prelevements = lignes.map((l) => {
     const pc = piecesDe(infos.get(l.reception_id), l.quantite);
-    return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, wip: estPlaceWip(l.emplacement), pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
+    const wip = estPlaceWip(l.emplacement);
+    return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, wip, niveau_wip: wip ? niveaux.get(l.reception_id) ?? null : null, pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
   });
   return {
     ...p,
@@ -308,7 +311,12 @@ async function prendreHorsFifo(connexion, p, ticket, scanne) {
 router.post('/:id/scan', operation('export', async (connexion, req) => {
   let p = await chargerPreparation(connexion, Number(req.params.id), true);
   verifierProprietaire(p, req.utilisateur);
-  const ticket = lireTicket(req.body.qr);
+  // Règle « étiquette non unique » (page Règles) pour la famille de cette sortie : référence, quantité et lot
+  // seulement ; doubles acceptés. Cosses prises sur une place de cartons de cosses : famille « carton de cosses ».
+  const placeScannee = lireEmplacement(req.body.emplacement);
+  const famille = p.type === 'cosse' && placeScannee && R.typeEmplacement(placeScannee) === 'carton_cosse' ? 'carton_cosse' : p.type;
+  const unique = !(await etiquetteLibre(connexion, 'export', famille));
+  const ticket = unique ? lireTicket(req.body.qr) : sansUnicite(lireTicket(req.body.qr));
   const base = {
     preparation_id: p.id,
     reference: ticket?.reference ?? null, lot: ticket?.lot ?? null, quantite_ticket: ticket?.quantite ?? null,
@@ -343,7 +351,7 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     return repondre('ticket_illisible', { ...donneesScan, message: messageIllisible(req.body.qr) });
   }
 
-  const memeProduit = (l) => ticket.reference === p.reference && memeLot(l.lot, ticket);
+  const memeProduit = (l) => ticket.reference === p.reference && (unique ? memeLot(l.lot, ticket) : lotSansSuffixe(l.lot) === lotSansSuffixe(ticket.lot));
 
   // Ticket de colis : un même colis n'est pris qu'une fois
   if (ticket.cle) {
@@ -464,8 +472,17 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     return repondre('mauvais_produit', { ...donneesScan, message });
   }
 
-  // Ticket de colis : un scan = un produit pris ; ticket par lot : le prélèvement entier
-  const preleves = ticket.cle ? ligne.preleves + 1 : ligne.quantite;
+  // Ticket de colis : un scan = un produit pris ; ticket par lot : le prélèvement entier ; mode test : un scan = un produit
+  const preleves = ticket.cle || !unique ? ligne.preleves + 1 : ligne.quantite;
+  // mode test : la même étiquette déjà scannée dans cette sortie est acceptée (étiquettes en double), et dite
+  let double = '';
+  if (!unique) {
+    const [[vu]] = await connexion.query(
+      "SELECT 1 AS oui FROM controles_mobile WHERE preparation_id = ? AND qr_brut = ? AND resultat = 'prelevement_ok' LIMIT 1",
+      [p.id, String(req.body.qr ?? '').slice(0, 500)]
+    );
+    if (vu) double = 'Étiquette en double (acceptée : étiquette non unique). ';
+  }
   const complet = preleves >= ligne.quantite;
   await connexion.query(
     'UPDATE preparation_lignes SET preleves = ?, valide = ?, date_validation = IF(?, NOW(), NULL) WHERE id = ?',
@@ -479,18 +496,18 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
   if (!complet) {
     return repondre('prelevement_ok', {
       ...donneesScan,
-      message: `Colis n° ${ticket.colis} pris : ${preleves}/${ligne.quantite} en ${code(scanne)}. Prenez encore ${ligne.quantite - preleves} colis du lot ${ligne.lot} ici.`,
+      message: `${double}${ticket.colis ? `Colis n° ${ticket.colis} pris` : 'Pris'} : ${preleves}/${ligne.quantite} en ${code(scanne)}. Prenez encore ${ligne.quantite - preleves} colis du lot ${ligne.lot} ici.`,
     });
   }
 
   if (p.restants > 0) {
     return repondre('prelevement_ok', {
       ...donneesScan,
-      message: `Prenez ${ligne.quantite} × ${p.reference} lot ${ligne.lot} en ${code(scanne)}. Encore ${p.restants} prélèvement(s) : ${ou(restants())}.`,
+      message: `${double}Prenez ${ligne.quantite} × ${p.reference} lot ${ligne.lot} en ${code(scanne)}. Encore ${p.restants} prélèvement(s) : ${ou(restants())}.`,
     });
   }
 
-  return terminer();
+  return terminer(double);
 }));
 
 module.exports = router;

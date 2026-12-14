@@ -40,6 +40,13 @@
     <!-- Sidebar -->
     <aside class="sidebar">
       <nav>
+        @if (estInventaire()) {
+          <span class="section">Inventaire</span>
+          <a [routerLink]="lienInventaire.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienInventaire.libelle">
+            <svg viewBox="0 0 24 24"><path [attr.d]="lienInventaire.icone" /></svg>
+            <span>{{ lienInventaire.libelle }}</span>
+          </a>
+        } @else {
         <span class="section">Magasin</span>
         @if (peutGerer()) {
           <a [routerLink]="lienTableau.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienTableau.libelle">
@@ -72,6 +79,13 @@
           <svg viewBox="0 0 24 24"><path [attr.d]="lienIdentification.icone" /></svg>
           <span>{{ lienIdentification.libelle }}</span>
         </a>
+        @if (voitInventaire()) {
+          <a [routerLink]="lienInventaire.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienInventaire.libelle">
+            <svg viewBox="0 0 24 24"><path [attr.d]="lienInventaire.icone" /></svg>
+            <span>{{ lienInventaire.libelle }}</span>
+          </a>
+        }
+        }
 
         @if (estAdmin()) {
           <span class="section">Administration</span>

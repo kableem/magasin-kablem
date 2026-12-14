@@ -15,6 +15,7 @@ const R = require('./rangement');
 const { occupation } = require('./routes/stock');
 const { parametresRangement } = require('./parametres');
 const { numeroColis } = require('./reception-import');
+const { rangementLibre } = require('./regles');
 
 const TYPES_PALETTE = ['bobine', 'cosse'];
 
@@ -55,6 +56,8 @@ async function vuePalette(connexion, p) {
     id: p.id, import_id: p.import_id, numero: p.numero, type: typePalette(p), taille: p.taille, statut: p.statut, mode: p.mode,
     emplacement: p.emplacement, capacite, n: bobines.length, pleine: capacite !== null && bobines.length >= capacite,
     a_ranger: bobines.filter((b) => b.emplacement && !b.range).length,
+    // rangement libre (page Règles) : l'emplacement donné n'est qu'une idée, le magasinier pose où il veut
+    libre: (await rangementLibre(connexion)).includes(typePalette(p)),
     bobines: bobines.map((b) => ({
       controle_id: b.controle_id, ticket: b.ticket, colis: b.colis, reference: b.reference, lot: b.lot,
       emplacement: b.emplacement, range: b.range,

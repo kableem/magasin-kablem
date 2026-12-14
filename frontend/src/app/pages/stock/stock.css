@@ -261,3 +261,5 @@ li.ouvert .chevron-verif { transform: rotate(180deg); }
 .table-prelevements tr.choisi td { background: #fff7e6; }
 .qte-libre { width: 80px; text-align: right; }
 .lien-tout { border: 0; background: none; padding: 0; font: inherit; color: var(--nuit); text-decoration: underline dotted; cursor: pointer; }
+.actions-entete .btn-vider { color: #b81818; }
+.actions-entete .btn-vider svg { fill: #b81818; }

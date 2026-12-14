@@ -5,7 +5,11 @@
 
 // Lettre → [façades, emplacements par niveau d'une façade]
 const BLOCS: Record<string, [number, number]> = {
-  A: [1, 11], B: [2, 11], C: [2, 11], D: [2, 11], E: [2, 14], F: [2, 17], G: [2, 11], H: [1, 11],
+  A: [1, 11], B: [2, 11], C: [2, 11], D: [2, 11], E: [2, 14], F: [2, 17], G: [2, 17], H: [1, 23],
+};
+// Niveaux retirés du rack (2026-12-09) : pas de niveau 2 dans les blocs A, B et F
+const NIVEAUX_ABSENTS: Record<string, number[]> = {
+  A: [2], B: [2], F: [2],
 };
 
 // Code d'un emplacement à la position p (0 = contre le mur du fond … n - 1 = bout ouvert)
@@ -35,18 +39,23 @@ const lettres = (premiere: string, derniere: string): string[] => {
 
 // bloc-façade → niveau → numéros, du mur du fond au bout ouvert
 const NUMEROTATION: Record<string, Record<number, string[]>> = {
-  'A-1': { 0: suite(1, 11), 1: suite(12, 22), 2: suite(23, 33), 3: suite(34, 44), 4: suite(45, 55) },
-  'B-1': { 0: suite(111, 121), 1: suite(122, 132), 2: suite(133, 143), 3: suite(144, 154), 4: suite(155, 165) },
-  'B-2': { 0: suite(56, 66), 1: suite(67, 77), 2: suite(78, 88), 3: suite(89, 99), 4: suite(100, 110) },
+  'A-1': { 0: suite(1, 11), 1: suite(12, 22), 3: suite(34, 44), 4: suite(45, 55) }, // 0023 à 0033 : niveau 2 retiré
+  'B-1': { 0: suite(111, 121), 1: suite(122, 132), 3: suite(144, 154), 4: suite(155, 165) }, // 0133 à 0143 : niveau 2 retiré
+  'B-2': { 0: suite(56, 66), 1: suite(67, 77), 3: suite(89, 99), 4: suite(100, 110) }, // 0078 à 0088 : niveau 2 retiré
   'C-1': { 0: suite(221, 231), 1: suite(232, 242), 2: suite(243, 253), 3: suite(254, 264), 4: suite(265, 275) },
   'C-2': { 0: suite(166, 176), 1: suite(177, 187), 2: suite(188, 198), 3: suite(199, 209), 4: suite(210, 220) },
   // niveaux 3 et 4 : les 2 premières places (côté mur du fond, près du bureau) sont bloquées, sans étiquette
   'D-1': { 0: suite(331, 341), 1: suite(342, 352), 2: suite(353, 363), 3: apres(2, suite(366, 374)), 4: apres(2, suite(377, 385)) },
   'D-2': { 0: suite(276, 286), 1: suite(287, 297), 2: suite(298, 308), 3: suite(309, 319), 4: suite(320, 330) },
-  'E-2': { 1: suite(614, 627), 2: suite(628, 641), 3: lettres('A', 'N'), 4: suite(642, 655), 5: suite(656, 669) },
-  'E-1': { 1: suite(697, 684), 2: suite(711, 698), 3: ['AC', 'AB', ...lettres('Z', 'O')], 4: suite(725, 712), 5: suite(739, 726) },
-  'F-2': { 1: suite(773, 757), 2: suite(790, 774), 3: suite(807, 791), 4: suite(824, 808) },
-  'F-1': { 1: suite(858, 842), 2: suite(875, 859), 3: suite(892, 876), 4: suite(909, 893) },
+  'E-2': { 0: suite(600, 613), 1: suite(614, 627), 2: suite(628, 641), 3: lettres('A', 'N'), 4: suite(642, 655), 5: suite(656, 669) },
+  'E-1': { 0: suite(683, 670), 1: suite(697, 684), 2: suite(711, 698), 3: ['AC', 'AB', ...lettres('Z', 'O')], 4: suite(725, 712), 5: suite(739, 726) },
+  'F-2': { 0: suite(756, 740), 1: suite(773, 757), 3: suite(807, 791), 4: suite(824, 808) }, // 0790 à 0774 : niveau 2 retiré
+  'F-1': { 0: suite(841, 825), 1: suite(858, 842), 3: suite(892, 876), 4: suite(909, 893) }, // 0875 à 0859 : niveau 2 retiré
+  // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
+  'G-2': { 0: suite(910, 926) },
+  'G-1': { 0: suite(1011, 995) },
+  // bloc H (pas encore géré par l'application) : niveau 0 numéroté 1080 → 1102, du mur du fond au bout ouvert (2026-12-12)
+  'H-1': { 0: suite(1080, 1102) },
 };
 
 const NUMERO_DU_CODE = new Map<string, string>();
@@ -83,6 +92,7 @@ export function estCodeValide(c: string): boolean {
   const m = /^([A-H])([0-5])(\d{2})$/.exec(c);
   if (!m) return false;
   if (Number(m[2]) === 5 && m[1] !== 'E') return false; // seul le bloc E a un niveau 5
+  if (NIVEAUX_ABSENTS[m[1]]?.includes(Number(m[2]))) return false;
   const [facades, n] = BLOCS[m[1]];
   return Number(m[3]) <= facades * n - 1;
 }

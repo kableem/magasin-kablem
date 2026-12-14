@@ -8,7 +8,7 @@ export interface Utilisateur {
   matricule: string;
   nom: string;
   prenom: string;
-  role: 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock';
+  role: 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'inventaire';
 }
 
 // Gèrent le magasin (emplacements, plan de rangement, paramètres) : administrateur et chef de magasin.

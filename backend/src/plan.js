@@ -3,7 +3,7 @@
 // Blocs A à H, niveaux 0 (sol) à 4 (haut). A et H : une seule façade, contre un mur ; les autres : deux façades.
 // La porte de sortie vers la production est dans le mur du fond, dans l'allée entre D et E.
 // Code de l'application = lettre du bloc + niveau + numéro sur 2 chiffres (ex. A110, E127).
-// Par niveau d'une façade : 11 emplacements (14 pour E, 17 pour F et G) ; façade 1 = 00 → n-1, façade 2 = n → 2n-1.
+// Par niveau d'une façade : 11 emplacements (14 pour E, 17 pour F et G, 23 pour H) ; façade 1 = 00 → n-1, façade 2 = n → 2n-1.
 // Niveau 0 = bobines ; niveaux 1-2 = cosses (et le niveau 3 du bloc E) ; les autres niveaux = connecteurs.
 //
 // Numéros du magasin : ceux imprimés sur les étiquettes du rayonnage (0012, 0614, A … N, AB, AC, Z … O).
@@ -20,7 +20,7 @@ const BLOCS = {
   // bloc F : pas de niveau 2 non plus (0774 à 0790 et 0859 à 0875 retirées le 2026-12-09) : 4 niveaux
   F: { nbFacades: 2, emplacements: 17, niveauxCosses: [1, 2], niveauxAbsents: [2] },
   G: { nbFacades: 2, emplacements: 17, niveauxCosses: [1, 2] }, // 17 places par façade, comme F (2026-12-09)
-  H: { nbFacades: 1, emplacements: 11, niveauxCosses: [1, 2] },
+  H: { nbFacades: 1, emplacements: 23, niveauxCosses: [1, 2] }, // 23 places (étiquettes 1080 à 1102 au niveau 0, 2026-12-12)
 };
 const NIVEAUX = [0, 1, 2, 3, 4];
 // Niveaux d'un bloc : 0 à 4, ou 0 à 5 pour le bloc E (un niveau de plus) ; sans le niveau 2 pour le bloc A
@@ -134,6 +134,8 @@ const NUMEROTATION = {
   // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
   'G-2': { 0: suite(910, 926) },
   'G-1': { 0: suite(1011, 995) },
+  // bloc H (pas encore géré par l'application) : niveau 0 numéroté 1080 → 1102, du mur du fond au bout ouvert (2026-12-12)
+  'H-1': { 0: suite(1080, 1102) },
 };
 
 // Code → numéro du magasin (ex. A110 → 0012), et l'inverse

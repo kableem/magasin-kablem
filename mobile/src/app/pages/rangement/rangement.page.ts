@@ -74,13 +74,13 @@ interface ProduitARanger {
             }
           </span>
           <span class="txt">
-            <small>{{ resultat()?.emplacement_scanne ? 'Emplacement' : 'Allez en' }}</small>
-            <b class="mono">{{ (resultat()?.emplacement_scanne ?? cible()?.code | empl) || '…' }}</b>
+            <small>{{ resultat()?.emplacement_scanne ? 'Emplacement' : cible()?.libre ? 'Rangement libre' : 'Allez en' }}</small>
+            <b [class.mono]="!cible()?.libre || !!resultat()?.emplacement_scanne">{{ resultat()?.emplacement_scanne ? (resultat()!.emplacement_scanne | empl) : cible()?.libre ? 'au choix' : (cible()?.code | empl) || '…' }}</b>
           </span>
         </div>
       </div>
       <p class="aide">
-        {{ resultat()?.couleur === 'vert' ? 'Rangé. Scannez directement le ticket du produit suivant.' : cible() ? 'Posez le produit, puis scannez l\\'étiquette de l\\'emplacement. Un autre ticket change de produit.' : 'Scannez le ticket : l\\'application indique où ranger le produit.' }}
+        {{ resultat()?.couleur === 'vert' ? 'Rangé. Scannez directement le ticket du produit suivant.' : cible()?.libre ? 'Rangement libre : posez le produit où vous voulez, puis scannez l\\'étiquette de cet emplacement. Un autre ticket change de produit.' : cible() ? 'Posez le produit, puis scannez l\\'étiquette de l\\'emplacement. Un autre ticket change de produit.' : 'Scannez le ticket : l\\'application indique où ranger le produit.' }}
       </p>
     </ion-content>
   `,
@@ -105,6 +105,10 @@ export class RangementPage {
     const c = this.cible();
     if (!this.produit() || !c || this.resultat()?.couleur === 'vert') {
       return { attendu: 'ticket' as const, consigne: this.produit() ? 'Produit suivant : son ticket vert' : 'Ticket du produit à ranger', cible: null };
+    }
+    // Rangement libre (page Règles) : l'application n'impose rien, l'étiquette de l'emplacement choisi
+    if (c.libre || !c.code) {
+      return { attendu: 'tout' as const, consigne: this.resultat() ? "Étiquette d'un autre emplacement" : "Étiquette de l'emplacement de votre choix", cible: null };
     }
     return {
       attendu: 'tout' as const,

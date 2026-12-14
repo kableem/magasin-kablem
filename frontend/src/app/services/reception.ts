@@ -338,6 +338,7 @@ export interface LigneStock {
   // pièces de ces colis (visibilité seulement) : null si inconnues ; pieces_approx : estimées
   pieces?: number | null;
   pieces_approx?: boolean;
+  niveau_wip?: string | null; // bobine WIP P1 : niveau noté à son retour (1, 2 ou 3)
   carton_id?: number | null; // carton de la ligne (quand elle vient d'un seul carton)
   carton_numero?: number | null;
   palette_cosses_id?: number | null; // palette de cosses (seule sur son emplacement, elle se déplace en entier)
@@ -650,6 +651,11 @@ export class ReceptionService {
       responseType: 'blob',
       observe: 'response',
     });
+  }
+
+  // Familles en « rangement libre » (page Règles) : pas de zone imposée (plan 2D et vue 3D)
+  getRangementLibre(): Observable<{ rangement_libre: string[] }> {
+    return this.http.get<{ rangement_libre: string[] }>(`${this.api}/mobile/regles`);
   }
 
   getParametres(): Observable<Parametres> {

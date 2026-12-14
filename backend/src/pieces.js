@@ -16,13 +16,25 @@ async function piecesParLigne(connexion, receptionIds) {
     [ids]
   );
   // bobines revenues de la production (retour WIP P1, migration 053) : la quantité restante écrite par le magasinier
+  // (anciens retours) ; depuis la migration 056, le niveau seulement : pièces inconnues
   const [retours] = await connexion.query(
-    'SELECT reception_id, COUNT(*) AS colis, SUM(pieces) AS pieces, MIN(pieces) AS mini, MAX(pieces) AS maxi, 0 AS sans FROM retours_wip WHERE reception_id IN (?) GROUP BY reception_id',
+    'SELECT reception_id, COUNT(*) AS colis, SUM(pieces) AS pieces, MIN(pieces) AS mini, MAX(pieces) AS maxi, SUM(pieces IS NULL) AS sans FROM retours_wip WHERE reception_id IN (?) GROUP BY reception_id',
     [ids]
   );
   for (const l of [...lignes, ...retours]) {
     if (Number(l.sans) > 0) continue; // un colis sans quantité lue : pièces inconnues
     infos.set(l.reception_id, { colis: Number(l.colis), pieces: Number(l.pieces), mini: Number(l.mini), maxi: Number(l.maxi) });
+  }
+  // stock importé du fichier Excel (migration 057) : pièces de chaque produit = stdpack du fichier
+  const [importes] = await connexion.query(
+    'SELECT id AS reception_id, quantite, pieces_par_colis FROM receptions WHERE id IN (?) AND pieces_par_colis IS NOT NULL',
+    [ids]
+  );
+  for (const l of importes) {
+    if (infos.has(l.reception_id)) continue;
+    const ppc = Number(l.pieces_par_colis);
+    const colis = Math.max(Number(l.quantite), 1);
+    infos.set(l.reception_id, { colis, pieces: colis * ppc, mini: ppc, maxi: ppc });
   }
   return infos;
 }
@@ -43,13 +55,27 @@ function cumulerPieces(cible, p) {
   cible.pieces_approx = (premier ? false : cible.pieces_approx) || !!p?.approx;
 }
 
-// Ajoute pieces / pieces_approx à des lignes de stock ({ reception_id, quantite })
+// Niveau des bobines WIP P1 (migration 056) par ligne d'import : « 2 », ou « 1 et 3 » si les bobines de la ligne diffèrent
+async function niveauxWip(connexion, receptionIds) {
+  const ids = [...new Set(receptionIds.filter(Boolean))];
+  const niveaux = new Map();
+  if (!ids.length) return niveaux;
+  const [lignes] = await connexion.query(
+    'SELECT reception_id, GROUP_CONCAT(DISTINCT niveau ORDER BY niveau SEPARATOR \' et \') AS niveau FROM retours_wip WHERE reception_id IN (?) AND niveau IS NOT NULL GROUP BY reception_id',
+    [ids]
+  );
+  for (const l of lignes) niveaux.set(l.reception_id, String(l.niveau));
+  return niveaux;
+}
+
+// Ajoute pieces / pieces_approx (et niveau_wip, bobines WIP P1) à des lignes de stock ({ reception_id, quantite })
 async function avecPieces(connexion, lignes) {
   const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
+  const niveaux = await niveauxWip(connexion, lignes.map((l) => l.reception_id));
   return lignes.map((l) => {
     const p = piecesDe(infos.get(l.reception_id), l.quantite);
-    return { ...l, pieces: p?.pieces ?? null, pieces_approx: p?.approx ?? false };
+    return { ...l, pieces: p?.pieces ?? null, pieces_approx: p?.approx ?? false, niveau_wip: niveaux.get(l.reception_id) ?? null };
   });
 }
 
-module.exports = { piecesParLigne, piecesDe, avecPieces, cumulerPieces };
+module.exports = { piecesParLigne, piecesDe, avecPieces, cumulerPieces, niveauxWip };
