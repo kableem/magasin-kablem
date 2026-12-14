@@ -43,7 +43,10 @@ interface Trouve { texte: string; cx: number; cy: number }
 const dansZone = (z: Zone, x: number, y: number) => x >= z.x && x <= z.x + z.l && y >= z.y && y <= z.y + z.h;
 
 // Lecteur QR natif du téléphone (Android / Chrome) : rapide et donne la position de chaque QR
-interface DetecteurNatif { detect(source: HTMLVideoElement): Promise<{ rawValue: string; boundingBox: DOMRectReadOnly }[]> }
+interface DetecteurNatif {
+  detect(source: HTMLVideoElement): Promise<{ rawValue: string; boundingBox: DOMRectReadOnly }[]>;
+  dataMatrix?: boolean; // le lecteur natif lit aussi les DataMatrix (sinon zxing les cherche)
+}
 let natifPartage: Promise<DetecteurNatif | null> | null = null;
 let natifBarresPartage: Promise<DetecteurNatif | null> | null = null;
 // barres = true : aussi les codes-barres linéaires (ticket blanc du fournisseur, étiquette Odette : Code 39 / 128)
@@ -56,7 +59,7 @@ function detecteurNatif(barres = false): Promise<DetecteurNatif | null> {
       // QR et DataMatrix (étiquettes « ACCETTATO / Codice » de l'autre application du magasin : même contenu qu'un ticket vert)
       const formats = (barres ? ['code_39', 'code_128', 'qr_code', 'data_matrix'] : ['qr_code', 'data_matrix']).filter((f) => dispo.includes(f));
       if (!formats.includes('qr_code') || (barres && !formats.some((f) => f.startsWith('code_')))) return null;
-      return new BD({ formats });
+      return Object.assign(new BD({ formats }), { dataMatrix: formats.includes('data_matrix') });
     } catch {
       return null;
     }
@@ -516,8 +519,11 @@ export class ScannerComponent implements OnDestroy {
         const choix = vus
           .filter((c) => dansZone(zone, c.x, c.y))
           .sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
-        if (!choix && vus.length) this.horsCadre(vus[0].texte);
-        return choix?.texte ?? null;
+        if (choix) return choix.texte;
+        if (vus.length) this.horsCadre(vus[0].texte);
+        // Téléphone dont le lecteur natif ne lit pas les DataMatrix (étiquettes « ACCETTATO / Codice ») :
+        // rien trouvé, zxing (QR + DataMatrix) cherche à son tour. Constaté le 2026-12-14 (FASCT50IDH-HSBK, BLO14V872-534-501).
+        if (barres || natif.dataMatrix || vus.length) return null;
       } catch {
         // lecteur natif en panne : zxing prend le relais
         if (barres) this.natifBarres = null;

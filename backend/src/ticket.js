@@ -29,6 +29,11 @@ const CLES = {
 const REFERENCE = /^(?=.*\d)[A-Z][A-Z0-9]*(?:[ .,/-]+[A-Z0-9]+)*$/i;
 const LONGUEUR_REFERENCE = 50;
 const estReference = (r) => r.length >= 3 && r.length <= LONGUEUR_REFERENCE && REFERENCE.test(r);
+// Dans le ticket du fournisseur, les 4 autres champs sont contrôlés (confection, n° de colis, lot, suffixe) : la
+// référence peut donc être écrite librement, comme dans le catalogue Articles (décision du 2026-12-14 : tout article
+// du catalogue doit pouvoir être scanné). Ex. FASCETC/BOTT-Y (sans chiffre), 965 GSX DRV (commence par un chiffre),
+// BLO08 VERDE+OR, BLO05VPFN G&H, ETICH PPV34X55 150°, BLOPK02_SPPROOF. Seul « | » est refusé (séparateur de la clé du colis).
+const estReferenceTicket = (r) => r.length >= 2 && r.length <= LONGUEUR_REFERENCE && /[A-Z0-9]/i.test(r) && !/[|\u0000-\u001f]/.test(r);
 const normaliserCle = (k) => String(k).trim().toLowerCase();
 const champDe = (cle) => Object.keys(CLES).find((champ) => CLES[champ].includes(normaliserCle(cle)));
 
@@ -49,7 +54,7 @@ function complet(t) {
 function ticketColis(morceaux) {
   if (morceaux.length !== 5) return null;
   const [ref, confection, colis, lot, suffixe] = morceaux;
-  if (!estReference(ref) || !/^\d{4,12}$/.test(lot) || !/^\d{1,6}$/.test(colis) || !/^\d{1,4}$/.test(suffixe)) return null;
+  if (!estReferenceTicket(ref) || !/^\d{4,12}$/.test(lot) || !/^\d{1,6}$/.test(colis) || !/^\d{1,4}$/.test(suffixe)) return null;
   const reference = ref.toUpperCase().replace(/\s+/g, ' ');
   return {
     reference,
