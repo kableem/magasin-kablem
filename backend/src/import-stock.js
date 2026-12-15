@@ -214,6 +214,9 @@ function lireDate(brut, maintenant = new Date()) {
   return { date: `${a}-${deuxChiffres(m)}-${deuxChiffres(j)} ${deuxChiffres(h)}:${deuxChiffres(mi)}:${deuxChiffres(s)}` };
 }
 
+// Date du jour au format du fichier : « 15/12/2026 »
+const formatJour = (d) => `${deuxChiffres(d.getDate())}/${deuxChiffres(d.getMonth() + 1)}/${d.getFullYear()}`;
+
 // Lot douteux : { sorte, message } ou null si le lot paraît juste
 function lotDouteux(lot, reference) {
   const t = String(lot ?? '').trim();
@@ -279,12 +282,20 @@ function analyserLigne(brute, maintenant) {
     }
   }
 
-  const douteux = lotDouteux(l.lot, l.reference);
-  if (douteux && (douteux.sorte === 'vide' || !l.lot_accepte)) probleme('lot', douteux.message, douteux.sorte);
+  if (famille === 'bobine_wip') {
+    // Bobines WIP P1 (décision du 2026-12-15) : seule la référence compte (règle « WIP : référence seulement ») ;
+    // le lot est gardé tel quel (« WIP » s'il est vide) et une date illisible est remplacée par celle de l'import
+    if (!l.lot) sortie.lot_wip = 'WIP';
+    const d = lireDate(l.data, maintenant);
+    sortie.date = d.date ?? lireDate(formatJour(maintenant), maintenant).date;
+  } else {
+    const douteux = lotDouteux(l.lot, l.reference);
+    if (douteux && (douteux.sorte === 'vide' || !l.lot_accepte)) probleme('lot', douteux.message, douteux.sorte);
 
-  const d = lireDate(l.data, maintenant);
-  if (d.erreur) probleme('data', d.erreur);
-  else sortie.date = d.date;
+    const d = lireDate(l.data, maintenant);
+    if (d.erreur) probleme('data', d.erreur);
+    else sortie.date = d.date;
+  }
 
   if (sortie.problemes.length) sortie.etat = 'corriger';
   return sortie;

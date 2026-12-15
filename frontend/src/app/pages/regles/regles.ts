@@ -8,6 +8,7 @@ type Famille = 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur';
 interface ReglesApp {
   etiquette_libre: Record<Operation, Famille[]>;
   rangement_libre: Famille[];
+  wip_reference_seule: boolean;
   familles_par_operation: Record<Operation, Famille[]>;
 }
 
@@ -27,7 +28,8 @@ const FAMILLES: { cle: Famille; nom: string; note: string }[] = [
 // par opération et par famille, pour travailler en parallèle avec l'application du magasin (étiquettes manuelles,
 // étiquettes en double) : l'application lit alors seulement la référence, la quantité et le lot du QR.
 // Deuxième règle : « rangement libre », par famille, tant que les emplacements de chaque produit ne sont pas fixés.
-// Une seule barre d'enregistrement pour les deux règles (design revu le 2026-12-13).
+// Troisième règle (2026-12-15) : « Bobines WIP : référence seulement », active par défaut.
+// Une seule barre d'enregistrement pour toutes les règles (design revu le 2026-12-13).
 @Component({
   selector: 'app-regles',
   standalone: true,
@@ -156,6 +158,34 @@ const FAMILLES: { cle: Famille; nom: string; note: string }[] = [
           }
         </div>
       </section>
+
+      <!-- Règle 3 : bobines WIP, la référence seulement -->
+      <section class="carte regle">
+        <header>
+          <span class="icone wip" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" /></svg>
+          </span>
+          <div class="titre">
+            <h2>Bobines WIP : référence seulement</h2>
+            <p>À la sortie vers la production, une bobine prise sur une place WIP P1 est contrôlée par sa référence seulement : le lot n'est pas vérifié.</p>
+          </div>
+          <label class="interrupteur" [class.actif]="r.wip_reference_seule">
+            <input type="checkbox" [checked]="r.wip_reference_seule" (change)="basculerWip()" />
+            <span class="piste"><span class="bouton"></span></span>
+            <span class="libelle">{{ r.wip_reference_seule ? 'Active' : 'Désactivée' }}</span>
+          </label>
+        </header>
+
+        <details>
+          <summary>Comment ça marche ?</summary>
+          <ul>
+            <li>Pour le démarrage : les bobines WIP du stock de départ n'ont ni lot ni date fiables (fichier Excel du magasin).</li>
+            <li>Les bobines WIP sortent <b>toujours en premier</b> (sorties et demandes de la production). Entre plusieurs places WIP de la même référence, l'application impose <b>la plus proche de la porte</b> (le lot et la date ne comptent pas).</li>
+            <li>Le magasinier scanne la place, puis le ticket vert de la bobine <b>ou</b> le QR qui ne porte que la référence : la référence doit être la bonne, le lot n'est pas comparé.</li>
+            <li>Décochée : le lot de la bobine WIP est contrôlé comme pour les autres produits.</li>
+          </ul>
+        </details>
+      </section>
     } @else {
       <section class="carte"><p class="vide">Chargement des règles…</p></section>
     }
@@ -184,6 +214,8 @@ const FAMILLES: { cle: Famille; nom: string; note: string }[] = [
     .icone svg { width: 22px; fill: currentColor; }
     .icone.etiquette { color: var(--bleu); background: #e6f1fb; }
     .icone.place { color: var(--rouge); background: #fdecec; }
+    .icone.wip { color: #6a3fb5; background: #f1ebfb; }
+    .regle header > .interrupteur { flex: none; align-self: center; }
     .titre { flex: 1; min-width: 0; }
     .titre h2 { margin: 0; font-size: 18px; color: var(--nuit); }
     .titre p { margin: 3px 0 0; font-size: 14px; line-height: 1.45; color: var(--gris); }
@@ -270,7 +302,7 @@ export class Regles {
   }
 
   private texte(r: ReglesApp): string {
-    return JSON.stringify([r.etiquette_libre, r.rangement_libre]);
+    return JSON.stringify([r.etiquette_libre, r.rangement_libre, r.wip_reference_seule]);
   }
 
   private charge(r: ReglesApp): void {
@@ -309,6 +341,10 @@ export class Regles {
     });
   }
 
+  basculerWip(): void {
+    this.regles.update((r) => (r ? { ...r, wip_reference_seule: !r.wip_reference_seule } : r));
+  }
+
   toutDecocher(): void {
     this.regles.update((r) => (r ? { ...r, etiquette_libre: { import: [], export: [], wip: [] } } : r));
   }
@@ -321,7 +357,7 @@ export class Regles {
     const r = this.regles();
     if (!r) return;
     this.occupe.set(true);
-    this.http.put<ReglesApp & { message: string }>('/api/regles', { etiquette_libre: r.etiquette_libre, rangement_libre: r.rangement_libre }).subscribe({
+    this.http.put<ReglesApp & { message: string }>('/api/regles', { etiquette_libre: r.etiquette_libre, rangement_libre: r.rangement_libre, wip_reference_seule: r.wip_reference_seule }).subscribe({
       next: (res) => {
         this.occupe.set(false);
         this.charge(res);

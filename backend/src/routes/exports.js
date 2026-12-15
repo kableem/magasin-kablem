@@ -5,12 +5,13 @@ const R = require('../rangement');
 const { lignesEnStock } = require('./stock');
 const { estGestionnaire } = require('../middleware/auth');
 const { expirerPreparations, retirerReserves } = require('../reservations');
+const { marquerWipProche } = require('../regles');
 const { piecesParLigne, piecesDe, cumulerPieces } = require('../pieces');
 
 // Stock disponible pour une sortie : en place, moins ce que les sorties du mobile ont réservé
 async function stockSortie(connexion, verrou = false) {
   await expirerPreparations(connexion);
-  return retirerReserves(connexion, await lignesEnStock(connexion, verrou));
+  return marquerWipProche(connexion, await retirerReserves(connexion, await lignesEnStock(connexion, verrou)));
 }
 
 const router = express.Router();

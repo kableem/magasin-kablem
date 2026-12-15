@@ -173,7 +173,7 @@ router.post('/', async (req, res, next) => {
     const mouvements = [];
     for (const g of groupes.values()) {
       const { l, type } = g;
-      const lot = l.lot.slice(0, 50);
+      const lot = (l.lot || l.lot_wip || '').slice(0, 50);
       const [r] = await connexion.query(
         `INSERT INTO receptions (import_id, type, taille_bobine, type_cosse, reference, lot, date_reception, quantite, pieces_par_colis, commentaire, utilisateur_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

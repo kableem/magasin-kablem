@@ -173,8 +173,9 @@ import {
             <app-scanner
               [actif]="!envoi()"
               [attendu]="emplacement() ? 'ticket' : 'emplacement'"
-              [consigne]="emplacement() ? 'Ticket du produit pris · lot ' + (prochain()?.lot ?? '') : 'Étiquette de ' + ((prochain()?.emplacement | empl) || 'l\\'emplacement')"
+              [consigne]="emplacement() ? (referenceWip() ? 'Bobine WIP · ' + referenceWip() + ' (lot non contrôlé)' : 'Ticket du produit pris · lot ' + (prochain()?.lot ?? '')) : 'Étiquette de ' + ((prochain()?.emplacement | empl) || 'l\\'emplacement')"
               [cible]="emplacement() ? null : (prochain()?.emplacement ?? null)"
+              [referenceAcceptee]="referenceWip()"
               [compteur]="p.lignes.length - p.restants + '/' + p.lignes.length"
               [resultat]="resultat()"
               (lecture)="emplacement() ? lireProduit($event) : lireEmplacement($event)"
@@ -476,6 +477,13 @@ export class ExportPage implements OnInit {
 
   // Prochain prélèvement dans l'ordre FIFO (le magasinier peut en faire un autre d'abord)
   readonly prochain = computed<LignePreparation | undefined>(() => this.prep()?.lignes.find((l) => !l.valide));
+  // Place WIP P1 scannée : le QR « référence seule » de la bobine est accepté (règle « WIP : référence seulement »,
+  // le serveur décide) ; ailleurs, seul le ticket vert complet
+  readonly referenceWip = computed<string | null>(() => {
+    const p = this.prep();
+    const e = this.emplacement()?.texte;
+    return p && e && p.lignes.some((l) => !l.valide && l.wip && l.emplacement === e) ? p.reference : null;
+  });
   readonly aProduitNonRange = computed(() => !!this.prep()?.lignes.some((l) => !l.valide && l.emplacement === null));
   readonly avancement = computed(() => {
     const p = this.prep();

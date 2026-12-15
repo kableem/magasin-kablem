@@ -383,13 +383,17 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon, { libr
 //      zone tampon (libère le tampon), puis la palette la moins remplie, toutes références comprises
 //      (elle se vide et libère sa place), puis l'emplacement le plus proche de la porte.
 // remplissage : emplacement -> nombre total de produits sur la palette.
-// Bobines WIP P1 (niveau 0 des blocs E à G) : toujours en premier, avant le FIFO des autres emplacements
+// Bobines WIP P1 (niveau 0 des blocs E à G) : toujours en premier, avant le FIFO des autres emplacements.
+// Règle « WIP : référence seulement » active (lignes marquées wip_proche, voir regles.js) : entre deux bobines WIP,
+// la place la plus proche de la porte d'abord, sans regarder le lot ni la date (décision du 2026-12-15).
 function ordreSortie(a, b, remplissage = new Map()) {
   const groupe = (l) => (!l.emplacement ? 0 : estTampon(l.emplacement) ? 1 : 2);
   const plein = (l) => remplissage.get(l.emplacement) ?? l.quantite;
   const wip = (l) => (l.emplacement && estPlaceWip(l.emplacement) ? 0 : 1);
+  const proche = (l) => !!l.wip_proche && wip(l) === 0;
   return (
     wip(a) - wip(b) ||
+    (proche(a) && proche(b) ? distance(a.emplacement) - distance(b.emplacement) : 0) ||
     comparerLots(a.lot, b.lot) ||
     ((a.date_reception || '') < (b.date_reception || '') ? -1 : (a.date_reception || '') > (b.date_reception || '') ? 1 : 0) ||
     // même lot, même date : les cosses séparées d'abord (on n'ouvre un carton neuf que s'il le faut)

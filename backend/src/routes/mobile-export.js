@@ -19,7 +19,7 @@ const R = require('../rangement');
 const { estPlaceWip } = require('../plan');
 const { lignesEnStock } = require('./stock');
 const { capaciteTampon } = require('../parametres');
-const { etiquetteLibre } = require('../regles');
+const { etiquetteLibre, wipReferenceSeule, marquerWipProche } = require('../regles');
 const { estGestionnaire } = require('../middleware/auth');
 const { calculerSortie, enregistrerSortie, lireDemande, DESTINATIONS } = require('./exports');
 const { lireTicket, lireEmplacement, memeLot, messageIllisible, sansUnicite, lotSansSuffixe } = require('../ticket');
@@ -38,7 +38,8 @@ const estAdmin = (utilisateur) => utilisateur?.role === 'admin';
 
 // Stock en place moins ce que les autres sorties en préparation ont déjà réservé
 // (une palette de connecteurs descendue pour être complétée est bloquée jusqu'à son retour)
-const stockDisponible = async (connexion) => retirerReserves(connexion, (await lignesEnStock(connexion, true)).filter((l) => !l.palette_descendue));
+const stockDisponible = async (connexion) =>
+  marquerWipProche(connexion, await retirerReserves(connexion, (await lignesEnStock(connexion, true)).filter((l) => !l.palette_descendue)));
 
 // Préparation et ses prélèvements, pour le téléphone
 async function chargerPreparation(connexion, id, verrou = false) {
@@ -316,7 +317,14 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
   const placeScannee = lireEmplacement(req.body.emplacement);
   const famille = p.type === 'cosse' && placeScannee && R.typeEmplacement(placeScannee) === 'carton_cosse' ? 'carton_cosse' : p.type;
   const unique = !(await etiquetteLibre(connexion, 'export', famille));
-  const ticket = unique ? lireTicket(req.body.qr) : sansUnicite(lireTicket(req.body.qr));
+  // Règle « WIP : référence seulement » (page Règles) : sur une place WIP P1, le lot n'est pas contrôlé, et un QR qui ne
+  // porte que la référence de la bobine (étiquette « Codice ») suffit : il compte pour une bobine
+  const wipSansLot = !!placeScannee && estPlaceWip(placeScannee) && (await wipReferenceSeule(connexion));
+  const qrTexte = String(req.body.qr ?? '').trim();
+  const referenceSeule = wipSansLot && !/[;|]/.test(qrTexte) && qrTexte.toUpperCase().replace(/\s+/g, ' ') === p.reference.toUpperCase()
+    ? { reference: p.reference.toUpperCase(), lot: null, quantite: 1, colis: null, confection: null, suffixe: null, cle: null, wip: true }
+    : null;
+  const ticket = referenceSeule ?? (unique ? lireTicket(req.body.qr) : sansUnicite(lireTicket(req.body.qr)));
   const base = {
     preparation_id: p.id,
     reference: ticket?.reference ?? null, lot: ticket?.lot ?? null, quantite_ticket: ticket?.quantite ?? null,
@@ -351,7 +359,10 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     return repondre('ticket_illisible', { ...donneesScan, message: messageIllisible(req.body.qr) });
   }
 
-  const memeProduit = (l) => ticket.reference === p.reference && (unique ? memeLot(l.lot, ticket) : lotSansSuffixe(l.lot) === lotSansSuffixe(ticket.lot));
+  // Règle « WIP : référence seulement » : une bobine d'une place WIP P1 n'est contrôlée que par sa référence
+  const memeProduit = (l) => ticket.reference === p.reference.toUpperCase() && (
+    (wipSansLot && l.emplacement === scanne) ||
+    (unique ? memeLot(l.lot, ticket) : lotSansSuffixe(l.lot) === lotSansSuffixe(ticket.lot)));
 
   // Ticket de colis : un même colis n'est pris qu'une fois
   if (ticket.cle) {
@@ -473,7 +484,7 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
   }
 
   // Ticket de colis : un scan = un produit pris ; ticket par lot : le prélèvement entier ; mode test : un scan = un produit
-  const preleves = ticket.cle || !unique ? ligne.preleves + 1 : ligne.quantite;
+  const preleves = ticket.cle || !unique || ticket.wip ? ligne.preleves + 1 : ligne.quantite;
   // mode test : la même étiquette déjà scannée dans cette sortie est acceptée (étiquettes en double), et dite
   let double = '';
   if (!unique) {

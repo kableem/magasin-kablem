@@ -18,6 +18,11 @@
 // WIP P1 au niveau 0 des blocs E à G ; seule la place dans la zone est au choix. Les règles de capacité restent (6 / 2 / 1 bobines par palette, 10 cosses plates, 3 axiales,
 // une palette de cartons seule…). Concerne le rangement après réception, le retour WIP P1, « Ranger le magasin »
 // et l'inventaire ; la sortie (export) ne change pas. Décochée : les produits hors de leur zone sont signalés.
+//
+// Règle « WIP : référence seulement » (wip_reference_seule, décision du 2026-12-15, ACTIVE par défaut) : les bobines
+// WIP P1 du stock de départ n'ont ni lot ni date fiables. À la sortie (export et demandes de la production), une bobine
+// prise sur une place WIP n'est contrôlée que par sa référence (et sa place) : le lot du ticket n'est pas comparé.
+// Les bobines WIP sortent toujours en premier (FIFO, rangement.js). Décochée : le lot est contrôlé comme ailleurs.
 const db = require('./db');
 const { typeAttendu } = require('./rangement');
 
@@ -26,7 +31,7 @@ const FAMILLES = ['bobine', 'cosse', 'carton_cosse', 'connecteur'];
 // Retour WIP P1 : seulement des bobines
 const FAMILLES_PAR_OPERATION = { import: FAMILLES, export: FAMILLES, wip: ['bobine'] };
 
-const vides = () => ({ etiquette_libre: { import: [], export: [], wip: [] }, rangement_libre: [] });
+const vides = () => ({ etiquette_libre: { import: [], export: [], wip: [] }, rangement_libre: [], wip_reference_seule: true });
 
 // Règles enregistrées, nettoyées (opérations et familles connues seulement)
 function nettoyer(brut) {
@@ -38,6 +43,7 @@ function nettoyer(brut) {
   }
   const rangement = Array.isArray(brut?.rangement_libre) ? brut.rangement_libre : [];
   r.rangement_libre = FAMILLES.filter((f) => rangement.includes(f));
+  r.wip_reference_seule = brut?.wip_reference_seule !== false; // active tant qu'elle n'est pas décochée
   return r;
 }
 
@@ -71,6 +77,18 @@ async function rangementLibre(connexion = db) {
   return (await lireRegles(connexion)).rangement_libre;
 }
 
+// Bobines WIP P1 : contrôlées par la référence seulement à la sortie ?
+async function wipReferenceSeule(connexion = db) {
+  return (await lireRegles(connexion)).wip_reference_seule;
+}
+
+// Lignes de stock de la sortie : bobines WIP marquées wip_proche si la règle est active (ordre de sortie :
+// la place WIP la plus proche de la porte d'abord, rangement.js ordreSortie)
+async function marquerWipProche(connexion, lignes) {
+  if (!(await wipReferenceSeule(connexion))) return lignes;
+  return lignes.map((l) => (l.type === 'bobine' ? { ...l, wip_proche: true } : l));
+}
+
 // Famille d'une ligne de stock pour la règle : carton_cosse pour les cosses d'une palette de cartons
 const familleDe = (ligne) => typeAttendu(ligne);
 
@@ -78,5 +96,5 @@ const familleDe = (ligne) => typeAttendu(ligne);
 const sansZone = (libres, ligne) => ligne.type !== 'bobine' && libres.includes(familleDe(ligne));
 
 module.exports = {
-  OPERATIONS, FAMILLES, FAMILLES_PAR_OPERATION, lireRegles, enregistrerRegles, etiquetteLibre, rangementLibre, familleDe, sansZone,
+  OPERATIONS, FAMILLES, FAMILLES_PAR_OPERATION, lireRegles, enregistrerRegles, etiquetteLibre, rangementLibre, wipReferenceSeule, marquerWipProche, familleDe, sansZone,
 };

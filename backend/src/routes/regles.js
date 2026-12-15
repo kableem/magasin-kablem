@@ -1,5 +1,5 @@
 // Page « Règles » du web (administrateur) : GET /api/regles,
-// PUT /api/regles { etiquette_libre?: { import, export, wip }, rangement_libre?: [familles] } (les règles absentes ne changent pas)
+// PUT /api/regles { etiquette_libre?: { import, export, wip }, rangement_libre?: [familles], wip_reference_seule?: bool } (les règles absentes ne changent pas)
 // Tous les comptes connectés : GET /api/mobile/regles (téléphone, aussi sans réseau ; plan 2D et 3D du web)
 const express = require('express');
 const db = require('../db');

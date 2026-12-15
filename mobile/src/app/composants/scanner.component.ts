@@ -281,6 +281,8 @@ export class ScannerComponent implements OnDestroy {
   // ou sa référence (code-barres « Part No (P) », inventaire des bobines)
   readonly attendu = input<'ticket' | 'emplacement' | 'quantite' | 'reference' | 'tout'>('tout');
   readonly cible = input<string | null>(null);
+  // QR qui ne porte que cette référence accepté comme ticket (bobine WIP P1, règle « WIP : référence seulement »)
+  readonly referenceAcceptee = input<string | null>(null);
   readonly cibleTexte = input('Allez en');
   readonly compteur = input<string | null>(null);
   readonly resultat = input<ResultatControle | null>(null);
@@ -603,6 +605,8 @@ export class ScannerComponent implements OnDestroy {
   }
 
   private conseil(texte: string): string | null {
+    const ref = this.referenceAcceptee();
+    if (this.attendu() === 'ticket' && ref && texte.trim().toUpperCase().replace(/\s+/g, ' ') === ref.toUpperCase()) return null;
     if (this.attendu() === 'ticket' && estCodeEmplacement(texte)) return "Étiquette d'emplacement lue : scannez maintenant le ticket vert du produit";
     if (this.attendu() === 'ticket' && estQrArticle(texte)) return 'QR du haut lu : visez le QR du bas du ticket (avec le lot)';
     if (this.attendu() === 'ticket' && !ressembleTicket(texte)) return "Ce n'est pas un ticket produit : visez le QR du bas du ticket vert";

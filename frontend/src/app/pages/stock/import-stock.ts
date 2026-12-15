@@ -61,7 +61,7 @@ const MAX_AFFICHEES = 250;
           <div>
             <h2>Importer le stock (fichier Excel du magasin)</h2>
             <p>Feuille <b>GEST</b> : Codice, Punto presa, lotto, qta, stdpack, data. Nombre de produits = <b>qta ÷ stdpack</b> ; pièces de chaque produit = <b>stdpack</b> (comme la quantité du ticket vert).
-              Bobines WIP : une bobine par ligne, qta = son <b>niveau</b> (1, 2 ou 3), pièces inconnues.
+              Bobines WIP : une bobine par ligne, qta = son <b>niveau</b> (1, 2 ou 3), pièces inconnues ; seule la <b>référence</b> compte (lot gardé tel quel, date illisible = date de l'import).
               Seules les bobines, bobines WIP, cosses et cartons de cosses sont importées. <b>Tout le stock actuel est remplacé.</b></p>
           </div>
           <button type="button" class="icone-btn" (click)="fermer.emit()" aria-label="Fermer">
