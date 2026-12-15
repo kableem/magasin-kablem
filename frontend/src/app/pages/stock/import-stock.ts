@@ -4,7 +4,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { formatNombre } from '../../services/reception';
 import { ArticleService, TAILLES_PALETTE, TypeCosse } from '../../services/article';
 
-type Famille = 'bobine' | 'bobine_wip' | 'cosse' | 'carton_cosse';
+type Famille = 'bobine' | 'bobine_wip' | 'cosse' | 'carton_cosse' | 'connecteur';
 interface Probleme { champ: 'reference' | 'nombre' | 'niveau' | 'lot' | 'data'; message: string; sorte: string | null }
 // Ligne du fichier GEST : valeurs du fichier (corrigeables) + analyse du serveur
 interface LigneImport {
@@ -41,10 +41,10 @@ interface Resume {
   familles: Record<Famille, { lignes: number; produits: number; emplacements: number }>;
 }
 // Référence à ajouter au catalogue depuis sa ligne
-interface EditionArticle { n: number | null; reference: string; famille: 'bobine' | 'cosse'; parPalette: number; typeCosse: TypeCosse }
+interface EditionArticle { n: number | null; reference: string; famille: 'bobine' | 'cosse' | 'connecteur'; parPalette: number; typeCosse: TypeCosse; categorie: string }
 interface Analyse { feuille?: string; lignes: LigneImport[]; resume: Resume }
 
-const LIBELLES: Record<Famille, string> = { bobine: 'Bobines', bobine_wip: 'Bobines WIP', cosse: 'Cosses', carton_cosse: 'Cartons de cosses' };
+const LIBELLES: Record<Famille, string> = { bobine: 'Bobines', bobine_wip: 'Bobines WIP', cosse: 'Cosses', carton_cosse: 'Cartons de cosses', connecteur: 'Connecteurs' };
 const MAX_AFFICHEES = 250;
 
 // Import du stock depuis le fichier Excel du magasin (feuille « GEST »), administrateur seulement.
@@ -62,7 +62,7 @@ const MAX_AFFICHEES = 250;
             <h2>Importer le stock (fichier Excel du magasin)</h2>
             <p>Feuille <b>GEST</b> : Codice, Punto presa, lotto, qta, stdpack, data. Nombre de produits = <b>qta ÷ stdpack</b> ; pièces de chaque produit = <b>stdpack</b> (comme la quantité du ticket vert).
               Bobines WIP : une bobine par ligne, qta = son <b>niveau</b> (1, 2 ou 3), pièces inconnues ; seule la <b>référence</b> compte (lot gardé tel quel, date illisible = date de l'import).
-              Seules les bobines, bobines WIP, cosses et cartons de cosses sont importées. <b>Tout le stock actuel est remplacé.</b></p>
+              Familles importées : bobines, bobines WIP, cosses, cartons de cosses et connecteurs. <b>Tout le stock actuel est remplacé.</b></p>
           </div>
           <button type="button" class="icone-btn" (click)="fermer.emit()" aria-label="Fermer">
             <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
@@ -230,6 +230,7 @@ const MAX_AFFICHEES = 250;
                                   <div class="choix">
                                     <button type="button" [class.actif]="e.famille === 'bobine'" data-famille="bobine" (click)="majEdition({ famille: 'bobine' })">Bobine</button>
                                     <button type="button" [class.actif]="e.famille === 'cosse'" data-famille="cosse" (click)="majEdition({ famille: 'cosse' })">Cosse</button>
+                                    <button type="button" [class.actif]="e.famille === 'connecteur'" data-famille="connecteur" (click)="majEdition({ famille: 'connecteur' })">Connecteur</button>
                                   </div>
                                 </div>
                                 @if (e.famille === 'bobine') {
@@ -241,6 +242,16 @@ const MAX_AFFICHEES = 250;
                                       }
                                     </div>
                                   </div>
+                                } @else if (e.famille === 'connecteur') {
+                                  <label class="champ-ed large">
+                                    Famille de connecteur
+                                    <input maxlength="50" placeholder="ex. GCOR, NASTRO, COMPOSANT PLASTIQUE" [ngModel]="e.categorie" (ngModelChange)="majEdition({ categorie: $event })" (keydown.enter)="enregistrerArticle()" autocomplete="off" />
+                                    <span class="puces">
+                                      @for (c of famillesProposees(); track c) {
+                                        <button type="button" [class.actif]="e.categorie.trim().toUpperCase() === c" (click)="majEdition({ categorie: c })">{{ c }}</button>
+                                      }
+                                    </span>
+                                  </label>
                                 } @else {
                                   <div class="champ-ed">
                                     Type
@@ -252,7 +263,7 @@ const MAX_AFFICHEES = 250;
                                 }
                                 <span class="actions-ed">
                                   <button type="button" class="btn btn-secondaire" (click)="edition.set(null)">Annuler</button>
-                                  <button type="button" class="btn btn-principal" [disabled]="enregistrementArticle() || e.reference.trim().length < 2" (click)="enregistrerArticle()">
+                                  <button type="button" class="btn btn-principal" [disabled]="enregistrementArticle() || e.reference.trim().length < 2 || (e.famille === 'connecteur' && !e.categorie.trim())" (click)="enregistrerArticle()">
                                     {{ enregistrementArticle() ? 'Enregistrement…' : 'Enregistrer' }}
                                   </button>
                                 </span>
@@ -360,6 +371,7 @@ const MAX_AFFICHEES = 250;
     .famille[data-famille='bobine_wip'] { border-left-color: #6a3fb5; }
     .famille[data-famille='cosse'] { border-left-color: #9a5205; }
     .famille[data-famille='carton_cosse'] { border-left-color: #c77d12; }
+    .famille[data-famille='connecteur'] { border-left-color: #0f7a6b; }
     .erreur { margin: 0; padding: 10px 14px; color: #b81818; background: #fde8e8; border-radius: 10px; font-size: 13.5px; }
     .compteurs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .compteur { padding: 8px 14px; background: #f4f6fb; border-radius: 12px; }
@@ -419,6 +431,11 @@ const MAX_AFFICHEES = 250;
     .type[data-famille='bobine_wip'] { color: #6a3fb5; background: #f1ebfb; }
     .type[data-famille='cosse'] { color: #9a5205; background: #fff2e0; }
     .type[data-famille='carton_cosse'] { color: #8a5a00; background: #fff6d8; }
+    .type[data-famille='connecteur'] { color: #0f6b5e; background: #e2f5f1; }
+    .champ-ed.large input { width: 300px; }
+    .puces { display: flex; flex-wrap: wrap; gap: 5px; max-width: 520px; }
+    .puces button { padding: 3px 9px; font: inherit; font-size: 11.5px; font-weight: 700; color: var(--nuit); background: #eef1f6; border: 0; border-radius: 999px; cursor: pointer; }
+    .puces button.actif { color: #fff; background: var(--nuit); }
     .droite { text-align: right; }
     .vide, .plus { padding: 16px; text-align: center; color: var(--gris); }
     .attente { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 30px; text-align: center; color: var(--gris); border: 2px dashed #dfe3ec; border-radius: 16px; }
@@ -437,7 +454,7 @@ export class ImportStock {
   readonly termine = output<string>();
   readonly nombre = formatNombre;
   readonly libelles = LIBELLES;
-  readonly familles: Famille[] = ['bobine', 'bobine_wip', 'cosse', 'carton_cosse'];
+  readonly familles: Famille[] = ['bobine', 'bobine_wip', 'cosse', 'carton_cosse', 'connecteur'];
   readonly filtres = [
     { valeur: 'corriger' as const, libelle: 'À corriger' },
     { valeur: 'ok' as const, libelle: 'Prêtes' },
@@ -595,7 +612,14 @@ export class ImportStock {
   readonly enregistrementArticle = signal(false);
   readonly erreurArticle = signal('');
   // dernier choix gardé : la ligne suivante s'ouvre avec la même taille / le même type
-  private dernierChoix = { parPalette: 6, typeCosse: 'plat' as TypeCosse };
+  private dernierChoix = { parPalette: 6, typeCosse: 'plat' as TypeCosse, categorie: '' };
+  // familles de connecteurs du catalogue (les plus nombreuses d'abord), proposées pendant la saisie
+  private readonly famillesConnecteur = signal<string[]>([]);
+  readonly famillesProposees = computed(() => {
+    const q = (this.edition()?.categorie ?? '').trim().toUpperCase();
+    const liste = this.famillesConnecteur();
+    return (q ? liste.filter((c) => c.includes(q)) : liste).slice(0, 10);
+  });
 
   absente(p: Probleme): boolean {
     return p.champ === 'reference' && /pas dans le catalogue/.test(p.message);
@@ -603,8 +627,14 @@ export class ImportStock {
 
   ouvrirEdition(l: LigneImport): void {
     this.erreurArticle.set('');
-    // la famille vient de l'emplacement du fichier : bobine (bobines, WIP) ou cosse (cosses, cartons)
-    const famille: 'bobine' | 'cosse' = l.famille === 'bobine' || l.famille === 'bobine_wip' ? 'bobine' : 'cosse';
+    // la famille vient de l'emplacement du fichier : bobine (bobines, WIP), cosse (cosses, cartons) ou connecteur
+    const famille: EditionArticle['famille'] = l.famille === 'bobine' || l.famille === 'bobine_wip' ? 'bobine' : l.famille === 'connecteur' ? 'connecteur' : 'cosse';
+    if (famille === 'connecteur' && !this.famillesConnecteur().length) {
+      this.articles.getResume().subscribe({
+        next: (r) => this.famillesConnecteur.set(r.filter((x) => x.famille === 'connecteur').map((x) => x.categorie)),
+        error: () => {},
+      });
+    }
     this.edition.set({ n: l.n, reference: l.reference, famille, ...this.dernierChoix });
   }
 
@@ -622,13 +652,15 @@ export class ImportStock {
     this.articles.ajouter({
       reference: e.reference.trim(),
       famille: e.famille,
-      categorie: e.famille.toUpperCase(),
+      categorie: e.famille === 'connecteur' ? e.categorie.trim().toUpperCase() : e.famille.toUpperCase(),
       bobines_par_palette: e.famille === 'bobine' ? e.parPalette : null,
       type_cosse: e.famille === 'cosse' ? e.typeCosse : null,
     }).subscribe({
       next: () => {
         this.enregistrementArticle.set(false);
-        this.dernierChoix = { parPalette: e.parPalette, typeCosse: e.typeCosse };
+        this.dernierChoix = { parPalette: e.parPalette, typeCosse: e.typeCosse, categorie: e.categorie };
+        const cat = e.categorie.trim().toUpperCase();
+        if (e.famille === 'connecteur' && cat && !this.famillesConnecteur().includes(cat)) this.famillesConnecteur.update((l) => [cat, ...l]);
         this.edition.set(null);
         // la référence tapée remplace celle de la ligne si elle a été corrigée
         this.reanalyser(this.lignes().map((x) => (x.n === e.n ? { ...x, reference: e.reference.trim() } : x)));

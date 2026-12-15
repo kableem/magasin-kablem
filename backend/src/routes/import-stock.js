@@ -22,10 +22,10 @@ const { typeEmplacement } = require('../plan');
 
 const router = express.Router();
 const refus = (status, message) => Object.assign(new Error(message), { status });
-const TYPE_RECEPTION = { bobine: 'bobine', bobine_wip: 'bobine', cosse: 'cosse', carton_cosse: 'cosse' };
+const TYPE_RECEPTION = { bobine: 'bobine', bobine_wip: 'bobine', cosse: 'cosse', carton_cosse: 'cosse', connecteur: 'connecteur' };
 const FAMILLES = Object.keys(TYPE_RECEPTION);
-const LIBELLES = { bobine: 'bobines', bobine_wip: 'bobines WIP', cosse: 'cosses', carton_cosse: 'cartons de cosses' };
-const SUFFIXE = { bobine: 'BOBINES', bobine_wip: 'WIP', cosse: 'COSSES', carton_cosse: 'CARTONS' };
+const LIBELLES = { bobine: 'bobines', bobine_wip: 'bobines WIP', cosse: 'cosses', carton_cosse: 'cartons de cosses', connecteur: 'connecteurs' };
+const SUFFIXE = { bobine: 'BOBINES', bobine_wip: 'WIP', cosse: 'COSSES', carton_cosse: 'CARTONS', connecteur: 'CONNECTEURS' };
 
 // GET /stock-par-famille : produits déjà en stock dans l'application, par famille d'emplacement
 // (pour prévenir avant d'ajouter une catégorie qui a déjà du stock : elle serait comptée deux fois)
