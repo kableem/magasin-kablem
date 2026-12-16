@@ -331,10 +331,10 @@
                   @if (g.palette; as p) {
                     <span class="palette-titre">
                       <strong>Palette n° {{ p.numero }} · {{ p.famille === 'connecteur' ? 'connecteurs' : p.famille === 'bobine' ? 'bobines' : 'cosses' }}</strong>
-                      <small>{{ p.contenu }}{{ p.pieces !== null ? ' · ' + nombre(p.pieces) + ' pièces' : '' }}</small>
+                      <small>{{ p.contenu === 'vide' && p.statut === 'ouverte' ? 'vide : ouverte sur le téléphone, rien dessus (supprimée seule à « Terminer la réception »)' : p.contenu }}{{ p.pieces !== null ? ' · ' + nombre(p.pieces) + ' pièces' : '' }}</small>
                     </span>
                     @if (p.statut === 'rangee' && p.en_stock < p.cosses) {
-                      <span class="palette-reste">{{ p.en_stock }}/{{ p.cosses }} {{ p.famille === 'bobine' ? 'bobines' : 'cosses' }} restantes</span>
+                      <span class="palette-reste">{{ p.en_stock }}/{{ p.cosses }} {{ p.famille === 'bobine' ? 'bobines restantes' : p.famille === 'connecteur' ? 'cartons restants' : 'cosses restantes' }}</span>
                     }
                     <span class="bilan-ref" [attr.data-statut]="etatPalette(p).ton">
                       {{ p.statut === 'rangee' && p.en_stock ? 'Rangée en ' + (p.emplacement | empl) : etatPalette(p).texte }}
@@ -354,7 +354,7 @@
                   <div class="table-defilante">
                     <table class="table-cartons">
                       <thead>
-                        <tr><th>Carton</th><th>Référence</th><th>Lot</th><th class="droite">Cosses / sachets</th><th class="droite">Pièces</th><th>Étiquette</th><th>État</th><th></th></tr>
+                        <tr><th>Carton</th><th>Référence</th><th>Lot</th><th class="droite">{{ g.palette?.famille === 'connecteur' ? 'Sachets' : 'Cosses' }}</th><th class="droite">Pièces</th><th>Étiquette</th><th>État</th><th></th></tr>
                       </thead>
                       <tbody>
                         @for (c of g.cartons; track c.id) {

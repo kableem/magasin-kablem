@@ -70,6 +70,22 @@ async function disponibleParReference(connexion = db) {
   return parRef;
 }
 
+// Famille de chaque référence (bobine, cosse, connecteur) : catalogue Articles, sinon le stock ; absente des deux : rien
+async function famillesDe(refs, stock = null) {
+  const famille = new Map();
+  if (!refs.length) return famille;
+  const [articles] = await db.query('SELECT reference, famille FROM articles_mp WHERE reference IN (?)', [refs]);
+  for (const a of articles) famille.set(String(a.reference).toUpperCase(), a.famille);
+  if (refs.some((r) => !famille.has(r))) {
+    stock ??= await disponibleParReference();
+    for (const r of refs) {
+      const t = String(stock.get(r)?.type ?? '');
+      if (!famille.has(r) && t) famille.set(r, t.includes('bobine') ? 'bobine' : t.includes('cosse') ? 'cosse' : 'connecteur');
+    }
+  }
+  return famille;
+}
+
 // ---------- Filiste ----------
 
 // GET /references?q= : références du catalogue Articles qui contiennent le texte tapé (10 au plus), pour aider la
@@ -90,6 +106,25 @@ router.get('/references', filiste, async (req, res, next) => {
 // (migration 051) ; { reference, quantite } seuls valent une demande d'un article. Une même référence répétée est
 // additionnée. Chaque article est une ligne (le magasin le prépare ou le refuse à part), toutes dans le même groupe.
 const MAX_ARTICLES = 20;
+const NOMS_FAMILLE = { bobine: 'bobines', cosse: 'cosses', connecteur: 'connecteurs' };
+
+// Une demande = un seul produit (décision du 2026-12-16) : une bobine seule (une référence, la quantité voulue),
+// ou des cosses seulement, ou des connecteurs seulement. Famille : catalogue Articles, sinon le stock.
+// Renvoie le message de refus, ou null.
+async function refusMelange(parRef) {
+  const refs = [...parRef.keys()];
+  if (refs.length < 2) return null;
+  const famille = await famillesDe(refs);
+  const inconnue = refs.find((r) => !famille.has(r));
+  if (inconnue) return `${inconnue} n'est pas dans les articles du magasin : envoyez-la seule, dans une demande à part.`;
+  const bobine = refs.find((r) => famille.get(r) === 'bobine');
+  if (bobine) return `Une demande de bobine contient une seule référence (${bobine}) : envoyez les autres articles dans une autre demande.`;
+  const familles = [...new Set(refs.map((r) => famille.get(r)))];
+  if (familles.length > 1) {
+    return `Ne mélangez pas ${familles.map((f) => NOMS_FAMILLE[f] ?? f).join(' et ')} : une demande contient des cosses seulement, ou des connecteurs seulement.`;
+  }
+  return null;
+}
 router.post('/', filiste, async (req, res, next) => {
   const connexion = await db.getConnection();
   try {
@@ -111,6 +146,8 @@ router.post('/', filiste, async (req, res, next) => {
     }
     if (parRef.size > MAX_ARTICLES) return refus(res, 400, `Une demande a au plus ${MAX_ARTICLES} articles : envoyez le reste dans une autre demande.`);
     if (!DESTINATIONS_FILISTE.includes(destination)) return refus(res, 400, `Choisissez la destination : ${DESTINATIONS_FILISTE.join(', ')}.`);
+    const melange = await refusMelange(parRef);
+    if (melange) return refus(res, 400, melange);
     // même uuid renvoyé (coupure du Wi-Fi) : la même demande, pas de doublon
     const [deja] = await db.query(`${SELECT} WHERE d.groupe = ? OR d.uuid = ? ORDER BY d.id`, [uuid, uuid]);
     if (deja.length) return res.json({ demande: deja[0], demandes: deja, message: 'Demande déjà envoyée.' });
@@ -191,7 +228,12 @@ router.get('/', magasin, async (req, res, next) => {
       `${SELECT} WHERE d.statut IN ('en_attente', 'en_preparation') ORDER BY ${ORDRE_A_SERVIR}`
     );
     const stock = await disponibleParReference();
-    res.json(lignes.map((d) => ({ ...d, disponible: stock.get(String(d.reference).toUpperCase())?.disponible ?? 0 })));
+    // famille de chaque article : le magasinier ne voit que son produit (bobines, cosses ou connecteurs)
+    const familles = await famillesDe([...new Set(lignes.map((d) => String(d.reference).toUpperCase()))], stock);
+    res.json(lignes.map((d) => {
+      const ref = String(d.reference).toUpperCase();
+      return { ...d, famille: familles.get(ref) ?? null, disponible: stock.get(ref)?.disponible ?? 0 };
+    }));
   } catch (err) { next(err); }
 });
 

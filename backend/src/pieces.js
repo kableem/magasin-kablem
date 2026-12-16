@@ -1,3 +1,18 @@
+const { estPlaceWip } = require('./plan');
+
+const { lireTicket } = require('./ticket');
+
+// Pièces d'un colis d'après son ticket : ticket du fournisseur « référence ; pièces ; n° de colis ; lot ; suffixe »
+// → les pièces (confection) ; ticket « référence ; quantité ; lot » → sa quantité. null si illisible.
+function piecesDuTicket(t) {
+  if (!t) return null;
+  const n = t.colis != null || t.cle ? t.confection : t.confection ?? t.quantite;
+  return Number(n) > 0 ? Number(n) : null;
+}
+
+// Pièces d'un scan enregistré (controles_mobile) : sa colonne pieces, sinon relues dans son QR (anciens scans de sortie)
+const piecesDuScan = (c) => (Number(c.pieces) > 0 ? Number(c.pieces) : piecesDuTicket(lireTicket(c.qr_brut)));
+
 // Pièces des colis en stock : pour la visibilité seulement (le stock, le FIFO et les sorties se comptent en colis).
 // Les pièces d'un colis viennent de son ticket scanné à la réception. Un produit entré sans ticket lu (inventaire, ancien import) n'a pas de pièces connues.
 
@@ -61,11 +76,51 @@ async function niveauxWip(connexion, receptionIds) {
   const niveaux = new Map();
   if (!ids.length) return niveaux;
   const [lignes] = await connexion.query(
-    'SELECT reception_id, GROUP_CONCAT(DISTINCT niveau ORDER BY niveau SEPARATOR \' et \') AS niveau FROM retours_wip WHERE reception_id IN (?) AND niveau IS NOT NULL GROUP BY reception_id',
+    'SELECT reception_id, GROUP_CONCAT(DISTINCT niveau ORDER BY niveau SEPARATOR \' et \') AS niveau FROM retours_wip WHERE reception_id IN (?) AND niveau IS NOT NULL AND date_sortie IS NULL GROUP BY reception_id',
     [ids]
   );
   for (const l of lignes) niveaux.set(l.reception_id, String(l.niveau));
   return niveaux;
+}
+
+// Niveaux des bobines WIP encore au stock (migration 058), par ligne d'import : [{ niveau, emplacement }],
+// la plus entamée d'abord (niveau 1, puis 2, puis 3 ; niveau inconnu à la fin)
+async function bobinesWip(connexion, receptionIds) {
+  const ids = [...new Set(receptionIds.filter(Boolean))];
+  const parLigne = new Map();
+  if (!ids.length) return parLigne;
+  const [lignes] = await connexion.query(
+    'SELECT reception_id, niveau, emplacement FROM retours_wip WHERE reception_id IN (?) AND date_sortie IS NULL ORDER BY niveau IS NULL, niveau, id',
+    [ids]
+  );
+  for (const l of lignes) parLigne.set(l.reception_id, [...(parLigne.get(l.reception_id) ?? []), l]);
+  return parLigne;
+}
+
+// Bobines d'une ligne de stock posée en `emplacement` : celles notées à cet emplacement d'abord, puis les autres
+function bobinesIci(bobines, emplacement) {
+  const liste = bobines ?? [];
+  return [...liste.filter((b) => b.emplacement === emplacement), ...liste.filter((b) => b.emplacement !== emplacement)];
+}
+
+// Sortie : chaque bobine d'une place WIP reçoit niveau_min (le niveau le plus entamé de sa ligne, null si inconnu).
+// L'ordre de sortie (rangement.js) prend le niveau 1, puis 2, puis 3.
+async function marquerNiveauxWip(connexion, lignes) {
+  const wip = lignes.filter((l) => l.type === 'bobine' && l.emplacement && estPlaceWip(l.emplacement));
+  if (!wip.length) return lignes;
+  const bobines = await bobinesWip(connexion, wip.map((l) => l.reception_id));
+  return lignes.map((l) => {
+    if (!wip.includes(l)) return l;
+    const ici = bobinesIci(bobines.get(l.reception_id), l.emplacement).filter((b) => b.niveau !== null).slice(0, Number(l.quantite));
+    return { ...l, niveau_min: ici.length ? Math.min(...ici.map((b) => Number(b.niveau))) : null };
+  });
+}
+
+// Niveaux à prendre pour un prélèvement WIP de `quantite` bobines dont `deja` sont prises : « 1 », « 1 et 2 », ou null
+function niveauxAPrendre(bobines, emplacement, quantite, deja = 0) {
+  const ici = bobinesIci(bobines, emplacement).slice(0, quantite).slice(deja);
+  const niv = [...new Set(ici.map((b) => b.niveau).filter((n) => n !== null))].sort();
+  return niv.length ? niv.join(' et ') : null;
 }
 
 // Ajoute pieces / pieces_approx (et niveau_wip, bobines WIP P1) à des lignes de stock ({ reception_id, quantite })
@@ -78,4 +133,4 @@ async function avecPieces(connexion, lignes) {
   });
 }
 
-module.exports = { piecesParLigne, piecesDe, avecPieces, cumulerPieces, niveauxWip };
+module.exports = { piecesDuTicket, piecesDuScan, piecesParLigne, piecesDe, avecPieces, cumulerPieces, niveauxWip, bobinesWip, marquerNiveauxWip, niveauxAPrendre };

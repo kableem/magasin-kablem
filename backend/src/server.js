@@ -80,7 +80,7 @@ app.use('/api/tableau-de-bord', verifierToken, exigerGestionnaire(), tableauDeBo
 app.use('/api/utilisateurs', verifierToken, exigerRole('admin'), utilisateursRoutes);
 // suppressions directes de l'administrateur : lignes de stock, sorties, demandes de la production
 // import du stock depuis le fichier Excel du magasin (tout le stock est remplacé)
-app.use('/api/admin/import-stock', verifierToken, exigerGestionnaire(), require('./routes/import-stock')); // administrateur et chef de magasin
+app.use('/api/admin/import-stock', verifierToken, exigerRole('admin'), require('./routes/import-stock')); // administrateur seulement
 app.use('/api/admin', verifierToken, exigerRole('admin'), require('./routes/admin-suppressions'));
 // Page « Règles » (administrateur) : étiquette non unique par opération et par famille
 app.use('/api/regles', verifierToken, exigerRole('admin'), require('./routes/regles').web);

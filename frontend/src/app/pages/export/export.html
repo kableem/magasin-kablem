@@ -25,7 +25,16 @@
     Détail des sorties
     <span class="nb">{{ filtres().length }}</span>
   </button>
+  <!-- Fichier des sorties de bobines (comme le fichier Excel du magasin), extrait en Excel -->
+  <button type="button" role="tab" [class.actif]="vue() === 'fichier'" [attr.aria-selected]="vue() === 'fichier'" (click)="vue.set('fichier')">
+    <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8 13h8v2H8v-2zm0 4h8v2H8v-2z" /></svg>
+    Fichier des sorties
+  </button>
 </nav>
+
+@if (vue() === 'fichier') {
+  <app-fichier-bobines></app-fichier-bobines>
+}
 
 <!-- Demandes de matériel des filistes : à servir et traitées (date, heure, matricule) ; gardé ouvert (mise à jour) -->
 <div [hidden]="vue() !== 'demandes'">
@@ -83,6 +92,7 @@
           <th>Référence</th>
           <th>Type</th>
           <th class="droite">Quantité</th>
+          <th class="droite">Pièces</th>
           <th>Destination</th>
           <th>Par</th>
           <th>Contrôle</th>
@@ -98,6 +108,17 @@
             <td class="code ref">{{ e.reference }}</td>
             <td><span class="badge-type" [attr.data-type]="e.type">{{ libelle(e) }}</span></td>
             <td class="droite"><strong>{{ nombre(e.quantite) }}</strong></td>
+            <td class="droite">
+              @if (e.niveau_wip) {
+                <span title="Bobine WIP P1 : niveau restant">Niveau {{ e.niveau_wip }}</span>
+              } @else if (e.wip) {
+                <span title="Bobine WIP P1 : niveau non noté">WIP</span>
+              } @else if (e.pieces != null) {
+                {{ e.pieces_approx ? '≈ ' : '' }}{{ nombre(e.pieces) }}
+              } @else {
+                —
+              }
+            </td>
             <td>
               @if (e.destination) {
                 <span class="destination">{{ e.destination }}</span>
@@ -137,7 +158,7 @@
           </tr>
         } @empty {
           <tr>
-            <td [attr.colspan]="estAdministrateur() ? 8 : 7" class="vide">
+            <td [attr.colspan]="estAdministrateur() ? 9 : 8" class="vide">
               @if (chargement()) {
                 Chargement…
               } @else if (exports().length) {

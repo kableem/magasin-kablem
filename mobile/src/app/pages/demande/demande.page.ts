@@ -362,7 +362,8 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
   readonly message = signal('');
   readonly demandes = signal<DemandeMateriel[]>([]);
   // les articles ajoutés à la demande en cours (envoyés ensemble)
-  readonly panier = signal<{ reference: string; quantite: number }[]>([]);
+  readonly panier = signal<{ reference: string; quantite: number; famille?: string }[]>([]);
+  readonly pluriels: Record<string, string> = { bobine: 'bobines', cosse: 'cosses', connecteur: 'connecteurs' };
   // Mes demandes : une carte par demande (ses articles dedans), la plus récente d'abord
   readonly groupes = computed(() => {
     const map = new Map<string, DemandeMateriel[]>();
@@ -426,20 +427,45 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
     return { en_attente: 'hourglass-outline', en_preparation: 'ellipsis-horizontal-circle-outline', servie: 'checkmark-circle', refusee: 'close-circle-outline', annulee: 'close-circle-outline' }[statut];
   }
 
-  // « Ajouter à la demande » : l'article (référence et quantité) entre dans le panier ; la même référence s'additionne
-  ajouter(): void {
+  // « Ajouter à la demande » : l'article (référence et quantité) entre dans le panier ; la même référence s'additionne.
+  // Une demande = un seul produit : une bobine seule, ou des cosses seulement, ou des connecteurs seulement.
+  ajouter(): boolean {
     const reference = this.reference.trim().toUpperCase().replace(/\s+/g, ' ');
-    if (reference.length < 2) return;
+    if (reference.length < 2) return false;
     const q = this.quantite();
+    const choisie = this.choisie();
+    const famille = choisie?.reference === reference ? choisie.famille : undefined;
+    const melange = this.refusMelange(reference, famille);
+    if (melange) {
+      this.erreur.set(melange);
+      this.retour.signaler('rouge');
+      return false;
+    }
     this.panier.update((l) => (l.some((a) => a.reference === reference)
       ? l.map((a) => (a.reference === reference ? { ...a, quantite: a.quantite + q } : a))
-      : [...l, { reference, quantite: q }]));
+      : [...l, { reference, quantite: q, famille }]));
     this.retour.lu();
     this.reference = '';
     this.quantite.set(1);
     this.choisie.set(null);
     this.suggestions.set([]);
     this.message.set('');
+    this.erreur.set('');
+    return true;
+  }
+
+  // Message si l'article ne peut pas entrer dans le panier (le serveur contrôle aussi)
+  private refusMelange(reference: string, famille: string | undefined): string {
+    const autres = this.panier().filter((a) => a.reference !== reference);
+    if (!autres.length) return '';
+    const bobine = famille === 'bobine' ? reference : autres.find((a) => a.famille === 'bobine')?.reference;
+    if (bobine) return `Une demande de bobine contient une seule référence (${bobine}) : envoyez d'abord cette demande, puis faites-en une autre.`;
+    if (!famille) return `${reference} n'est pas dans les articles du magasin : envoyez-la seule, dans une demande à part.`;
+    const inconnue = autres.find((a) => !a.famille);
+    if (inconnue) return `${inconnue.reference} n'est pas dans les articles du magasin : envoyez-la seule, dans une demande à part.`;
+    const autre = autres.find((a) => a.famille && a.famille !== famille);
+    if (autre) return `Ne mélangez pas ${this.pluriels[autre.famille!]} et ${this.pluriels[famille]} : une demande contient des cosses seulement, ou des connecteurs seulement.`;
+    return '';
   }
 
   changerQuantite(reference: string, pas: number): void {
@@ -503,8 +529,8 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
     this.erreur.set('');
     try {
       // les articles du panier, plus la référence encore dans la case (si elle n'a pas été ajoutée)
-      if (this.reference.trim().length >= 2) this.ajouter();
-      const r = await this.service.envoyer({ lignes: this.panier(), destination: d, urgente: this.urgente() });
+      if (this.reference.trim().length >= 2 && !this.ajouter()) return;
+      const r = await this.service.envoyer({ lignes: this.panier().map(({ reference, quantite }) => ({ reference, quantite })), destination: d, urgente: this.urgente() });
       this.panier.set([]);
       try {
         localStorage.setItem(CLE_DESTINATION, d);

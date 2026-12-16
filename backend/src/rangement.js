@@ -391,8 +391,11 @@ function ordreSortie(a, b, remplissage = new Map()) {
   const plein = (l) => remplissage.get(l.emplacement) ?? l.quantite;
   const wip = (l) => (l.emplacement && estPlaceWip(l.emplacement) ? 0 : 1);
   const proche = (l) => !!l.wip_proche && wip(l) === 0;
+  // bobines WIP : la plus entamée d'abord (niveau 1, puis 2, puis 3 ; niveau inconnu à la fin), décision du 2026-12-16
+  const niveau = (l) => (wip(l) === 0 && l.niveau_min != null ? Number(l.niveau_min) : 9);
   return (
     wip(a) - wip(b) ||
+    niveau(a) - niveau(b) ||
     (proche(a) && proche(b) ? distance(a.emplacement) - distance(b.emplacement) : 0) ||
     comparerLots(a.lot, b.lot) ||
     ((a.date_reception || '') < (b.date_reception || '') ? -1 : (a.date_reception || '') > (b.date_reception || '') ? 1 : 0) ||

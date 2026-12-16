@@ -13,7 +13,7 @@
 // de la même référence. Le produit scanné remplace autant de produits du parcours FIFO (les plus récents
 // d'abord) ; la prise et la sortie sont marquées « hors FIFO ». Les autres rôles gardent le FIFO imposé.
 const express = require('express');
-const { piecesParLigne, piecesDe, niveauxWip } = require('../pieces');
+const { piecesDuTicket, piecesParLigne, piecesDe, niveauxWip, bobinesWip, marquerNiveauxWip, niveauxAPrendre } = require('../pieces');
 const db = require('../db');
 const R = require('../rangement');
 const { estPlaceWip } = require('../plan');
@@ -39,7 +39,7 @@ const estAdmin = (utilisateur) => utilisateur?.role === 'admin';
 // Stock en place moins ce que les autres sorties en préparation ont déjà réservé
 // (une palette de connecteurs descendue pour être complétée est bloquée jusqu'à son retour)
 const stockDisponible = async (connexion) =>
-  marquerWipProche(connexion, await retirerReserves(connexion, (await lignesEnStock(connexion, true)).filter((l) => !l.palette_descendue)));
+  marquerNiveauxWip(connexion, await marquerWipProche(connexion, await retirerReserves(connexion, (await lignesEnStock(connexion, true)).filter((l) => !l.palette_descendue))));
 
 // Préparation et ses prélèvements, pour le téléphone
 async function chargerPreparation(connexion, id, verrou = false) {
@@ -64,10 +64,13 @@ async function chargerPreparation(connexion, id, verrou = false) {
   // pièces des colis à prendre (visibilité seulement : la sortie se compte en colis)
   const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
   const niveaux = await niveauxWip(connexion, lignes.map((l) => l.reception_id)); // bobines WIP P1 : niveau 1, 2 ou 3
+  const bobines = await bobinesWip(connexion, lignes.map((l) => l.reception_id));
   const prelevements = lignes.map((l) => {
     const pc = piecesDe(infos.get(l.reception_id), l.quantite);
     const wip = estPlaceWip(l.emplacement);
-    return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, wip, niveau_wip: wip ? niveaux.get(l.reception_id) ?? null : null, pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
+    // niveau à prendre : la bobine la plus entamée (1, puis 2, puis 3), reconnue à l'œil par le magasinier
+    const prendre = wip && !l.valide ? niveauxAPrendre(bobines.get(l.reception_id), l.emplacement, l.quantite, l.preleves ?? 0) : null;
+    return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, wip, niveau_wip: wip ? niveaux.get(l.reception_id) ?? null : null, niveau_a_prendre: prendre, pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
   });
   return {
     ...p,
@@ -328,6 +331,7 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
   const base = {
     preparation_id: p.id,
     reference: ticket?.reference ?? null, lot: ticket?.lot ?? null, quantite_ticket: ticket?.quantite ?? null,
+    pieces: piecesDuTicket(ticket), // pièces du colis pris (ticket : référence ; pièces ; colis ; lot ; suffixe)
     ticket: ticket?.cle ?? null,
   };
   const restants = () => p.lignes.filter((l) => !l.valide);

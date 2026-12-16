@@ -2,16 +2,18 @@ const express = require('express');
 const db = require('../db');
 const { verrouillerStock, libererStock } = require('../verrou-stock');
 const R = require('../rangement');
+const { estPlaceWip } = require('../plan');
 const { lignesEnStock } = require('./stock');
 const { estGestionnaire } = require('../middleware/auth');
 const { expirerPreparations, retirerReserves } = require('../reservations');
 const { marquerWipProche } = require('../regles');
-const { piecesParLigne, piecesDe, cumulerPieces } = require('../pieces');
+const { piecesDuScan, piecesParLigne, piecesDe, cumulerPieces, niveauxWip, marquerNiveauxWip } = require('../pieces');
+const { ficheBobines, excelBobines } = require('../fiche-sorties');
 
 // Stock disponible pour une sortie : en place, moins ce que les sorties du mobile ont réservé
 async function stockSortie(connexion, verrou = false) {
   await expirerPreparations(connexion);
-  return marquerWipProche(connexion, await retirerReserves(connexion, await lignesEnStock(connexion, verrou)));
+  return marquerNiveauxWip(connexion, await marquerWipProche(connexion, await retirerReserves(connexion, await lignesEnStock(connexion, verrou))));
 }
 
 const router = express.Router();
@@ -121,6 +123,60 @@ async function piecesSortie(connexion, prelevements) {
   return piecesParLigne(connexion, prelevements.map((p) => p.ligne.reception_id));
 }
 
+// Pièces sorties (visibilité) : pieces / pieces_approx, et niveau_wip pour les bobines WIP P1.
+// 1) Sortie du mobile : la somme des pièces des tickets scannés (« référence ; pièces ; … »), si chaque colis sorti a son ticket lu.
+// 2) Sinon : les pièces connues des lignes de stock prises (ticket de réception, stdpack de l'import Excel).
+// Inconnues : null (le web affiche « — »).
+async function ajouterPiecesSorties(connexion, exports) {
+  if (!exports.length) return;
+  const [scans] = await connexion.query(
+    `SELECT p.export_id, c.pieces, c.qr_brut
+     FROM controles_mobile c JOIN preparations_export p ON p.id = c.preparation_id
+     WHERE p.export_id IS NOT NULL AND c.controle = 'export' AND c.resultat IN ('prelevement_ok', 'sortie_terminee')`
+  );
+  const parTickets = new Map();
+  for (const c of scans) {
+    const s = parTickets.get(c.export_id) ?? { n: 0, pieces: 0, sans: 0 };
+    const p = piecesDuScan(c);
+    s.n++;
+    if (p === null) s.sans++;
+    else s.pieces += p;
+    parTickets.set(c.export_id, s);
+  }
+  const [lignes] = await connexion.query('SELECT export_id, reception_id, emplacement, CAST(SUM(quantite) AS SIGNED) AS quantite FROM export_details GROUP BY export_id, reception_id, emplacement');
+  const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
+  const niveaux = await niveauxWip(connexion, lignes.map((l) => l.reception_id));
+  // bobines WIP notées sorties avec leur sortie (migration 058) : leur niveau exact
+  const [sorties] = await connexion.query('SELECT export_id, niveau FROM retours_wip WHERE export_id IS NOT NULL AND niveau IS NOT NULL ORDER BY niveau');
+  // sorties d'avant la migration 058 : le plus petit niveau connu de la ligne (la plus entamée part d'abord)
+  const [tousNiveaux] = await connexion.query('SELECT reception_id, MIN(niveau) AS niveau FROM retours_wip WHERE niveau IS NOT NULL GROUP BY reception_id');
+  const niveauLigne = new Map(tousNiveaux.map((x) => [x.reception_id, String(x.niveau)]));
+  for (const e of exports) {
+    const s = parTickets.get(e.id);
+    const siennes = lignes.filter((l) => l.export_id === e.id);
+    const exacts = sorties.filter((x) => x.export_id === e.id).map((x) => String(x.niveau));
+    const enWip = siennes.filter((l) => l.emplacement && estPlaceWip(l.emplacement));
+    const niv = [...new Set(exacts.length ? exacts : enWip.map((l) => niveaux.get(l.reception_id) ?? niveauLigne.get(l.reception_id)).filter(Boolean))];
+    e.wip = enWip.length > 0 || exacts.length > 0;
+    e.niveau_wip = e.wip && niv.length ? niv.join(' et ') : null;
+    if (e.wip) {
+      // bobine WIP P1 entamée : son niveau seulement (le ticket donne les pièces de la bobine neuve)
+      e.pieces = null;
+      e.pieces_approx = false;
+      continue;
+    }
+    if (s &&Number(s.n) === Number(e.quantite) && !Number(s.sans) && Number(s.pieces) > 0) {
+      e.pieces = Number(s.pieces);
+      e.pieces_approx = false;
+      continue;
+    }
+    const total = {};
+    for (const l of siennes) cumulerPieces(total, piecesDe(infos.get(l.reception_id), Number(l.quantite)));
+    e.pieces = siennes.length ? total.pieces ?? null : null;
+    e.pieces_approx = e.pieces !== null && !!total.pieces_approx;
+  }
+}
+
 // GET /api/exports  -> historique des sorties, avec le détail (lot, emplacement)
 router.get('/', async (req, res, next) => {
   try {
@@ -154,7 +210,30 @@ router.get('/', async (req, res, next) => {
        ORDER BY MIN(id)`
     );
     for (const e of exports) e.details = details.filter((d) => d.export_id === e.id);
+    await ajouterPiecesSorties(db, exports);
     res.json(exports);
+  } catch (err) { next(err); }
+});
+
+// GET /api/exports/bobines?du=AAAA-MM-JJ&au=AAAA-MM-JJ[&famille=cosse] : fichier des sorties de bobines (une ligne par
+// bobine), ou de cosses (famille=cosse : une ligne par colis, QTE du ticket, STOCKAGE « MP »)
+router.get('/bobines', async (req, res, next) => {
+  try {
+    res.json(await ficheBobines(db, req.query));
+  } catch (err) { next(err); }
+});
+
+// GET /api/exports/bobines/excel : le même fichier, en Excel (mise en page du fichier du magasin)
+router.get('/bobines/excel', async (req, res, next) => {
+  try {
+    const fiche = await ficheBobines(db, req.query);
+    const classeur = await excelBobines(fiche);
+    const quoi = fiche.famille === 'cosse' ? 'cosses' : 'bobines';
+    const nom = fiche.du === fiche.au ? `sorties-${quoi}-${fiche.du}.xlsx` : `sorties-${quoi}-${fiche.du}-au-${fiche.au}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${nom}"`);
+    await classeur.xlsx.write(res);
+    res.end();
   } catch (err) { next(err); }
 });
 
@@ -227,6 +306,14 @@ async function enregistrerSortie(connexion, prelevements, { quantite, destinatio
        VALUES (?, ?, ?, ?, ?, ?)`,
       [resultat.insertId, ligne.reception_id, ligne.lot, ligne.date_reception.replace('T', ' '), ligne.emplacement, q]
     );
+    // bobines WIP : les plus entamées sortent (niveau 1, puis 2, puis 3) ; notées sorties (migration 058)
+    if (ligne.type === 'bobine') {
+      await connexion.query(
+        `UPDATE retours_wip SET date_sortie = NOW(), export_id = ? WHERE reception_id = ? AND date_sortie IS NULL
+         ORDER BY emplacement <=> ? DESC, niveau IS NULL, niveau, id LIMIT ?`,
+        [resultat.insertId, ligne.reception_id, ligne.emplacement, q]
+      );
+    }
     if (q === ligne.quantite) {
       await connexion.query('DELETE FROM placements WHERE id = ?', [ligne.id]);
     } else {

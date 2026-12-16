@@ -45,6 +45,7 @@ export interface DemandeMateriel {
   demandeur_matricule: string | null;
   magasinier_matricule: string | null; // qui a sorti (ou refusé) la demande
   disponible?: number; // magasin : quantité de la référence en stock (moins les sorties en préparation)
+  famille?: string | null; // magasin : bobine, cosse ou connecteur (null : référence inconnue)
 }
 // filiste : une référence du catalogue Articles (aide à la saisie ; jamais le stock)
 export interface ReferenceDemandable { reference: string; famille: string }
@@ -176,6 +177,7 @@ export interface LignePreparation {
   hors_fifo?: boolean; // pris par l'administrateur à la place du produit proposé par le FIFO
   wip?: boolean; // bobine WIP P1 (niveau 0 des blocs E à G) : sortie avant le FIFO
   niveau_wip?: string | null; // niveau de la bobine WIP P1 (« 2 », ou « 1 et 3 »), noté à son retour
+  niveau_a_prendre?: string | null; // sortie WIP : niveau de la bobine à prendre, la plus entamée (« 1 », ou « 1 et 2 »)
 }
 
 export interface PreparationExport {

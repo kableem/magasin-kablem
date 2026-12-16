@@ -399,6 +399,10 @@ export interface ExportProduction {
   taille_bobine: TailleBobine | null;
   type_cosse?: TypeCosse | null;
   quantite: number;
+  pieces?: number | null; // pièces sorties (null : inconnues)
+  pieces_approx?: boolean;
+  niveau_wip?: string | null; // bobine WIP P1 : son niveau (1, 2 ou 3)
+  wip?: boolean; // sortie d'une place WIP P1 : le niveau, jamais les pièces
   destination: string | null;
   utilisateur: string | null;
   details: Prelevement[];

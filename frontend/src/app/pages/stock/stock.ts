@@ -60,7 +60,7 @@ export class Stock implements OnInit {
   // L'administrateur (seul) peut faire une sortie depuis le web sans donner de motif
   readonly estAdministrateur = computed(() => this.auth.utilisateur()?.role === 'admin');
   // Import du stock (Excel) et « Vider tout le stock » : administrateur et chef de magasin
-  readonly peutImporterStock = computed(() => ['admin', 'chef_magasin'].includes(this.auth.utilisateur()?.role ?? ''));
+  readonly peutImporterStock = computed(() => this.auth.utilisateur()?.role === 'admin');
 
   readonly types = TYPES_PRODUIT;
   readonly libelle = libelleProduit;

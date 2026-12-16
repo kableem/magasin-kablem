@@ -25,6 +25,17 @@ import {
 
 // Sortie vers la production : l'API impose le FIFO (lots et emplacements) et vérifie chaque prise.
 // L'administrateur peut prendre un autre lot ou un autre emplacement de la même référence (hors FIFO).
+// Famille des demandes de la production suivie par ce magasinier (gardée sur le téléphone)
+const CLE_FAMILLE_DEMANDES = 'kablem.export.familleDemandes';
+function lireFamilleDemandes(): string {
+  try {
+    const f = localStorage.getItem(CLE_FAMILLE_DEMANDES);
+    return f && ['tout', 'bobine', 'cosse', 'connecteur', 'autre'].includes(f) ? f : 'tout';
+  } catch {
+    return 'tout';
+  }
+}
+
 @Component({
   selector: 'app-export',
   standalone: true,
@@ -48,8 +59,16 @@ import {
               <h2>Demandes de la production <span class="nb-dp">{{ demandesEnAttente() }}</span></h2>
               <button type="button" class="rafraichir-dp" (click)="chargerDemandes()" aria-label="Actualiser"><ion-icon name="refresh-outline"></ion-icon></button>
             </div>
+            <!-- chaque magasinier gère son produit : les demandes par famille (le choix reste sur le téléphone) -->
+            <div class="familles-dp" role="radiogroup" aria-label="Produit">
+              @for (f of famillesDemandes(); track f.cle) {
+                <button type="button" role="radio" [attr.aria-checked]="familleDemandes() === f.cle" [class.actif]="familleDemandes() === f.cle" (click)="choisirFamille(f.cle)">
+                  {{ f.libelle }} <b>{{ f.nombre }}</b>
+                </button>
+              }
+            </div>
             <!-- une carte par demande (destination, date, heure, matricule), ses articles dedans : chacun se prépare ou se refuse -->
-            @for (g of groupesDemandes(); track g.groupe) {
+            @for (g of groupesAffiches(); track g.groupe) {
               <article class="dp k-apparait" [attr.data-statut]="g.statut" [class.urgente]="g.urgente">
                 @if (g.urgente) {
                   <span class="dp-urgent"><ion-icon name="flash"></ion-icon> URGENT</span>
@@ -101,6 +120,8 @@ import {
                   </div>
                 }
               </article>
+            } @empty {
+              <p class="aucune-dp">Aucune demande de {{ libelleFamille() }} pour le moment.</p>
             }
           </section>
         }
@@ -173,7 +194,7 @@ import {
             <app-scanner
               [actif]="!envoi()"
               [attendu]="emplacement() ? 'ticket' : 'emplacement'"
-              [consigne]="emplacement() ? (referenceWip() ? 'Bobine WIP · ' + referenceWip() + ' (lot non contrôlé)' : 'Ticket du produit pris · lot ' + (prochain()?.lot ?? '')) : 'Étiquette de ' + ((prochain()?.emplacement | empl) || 'l\\'emplacement')"
+              [consigne]="emplacement() ? (referenceWip() ? 'Bobine WIP · ' + referenceWip() + (niveauAPrendre() ? ' · prenez le niveau ' + niveauAPrendre() : '') + ' (lot non contrôlé)' : 'Ticket du produit pris · lot ' + (prochain()?.lot ?? '')) : 'Étiquette de ' + ((prochain()?.emplacement | empl) || 'l\\'emplacement')"
               [cible]="emplacement() ? null : (prochain()?.emplacement ?? null)"
               [referenceAcceptee]="referenceWip()"
               [compteur]="p.lignes.length - p.restants + '/' + p.lignes.length"
@@ -249,6 +270,10 @@ import {
                   @if (l.wip) {
                     <!-- bobine WIP P1 (niveau 0 des blocs E à G) : toujours sortie en premier -->
                     <small class="wip">WIP P1{{ l.niveau_wip ? ' · niveau ' + l.niveau_wip : '' }} · en premier</small>
+                    @if (l.niveau_a_prendre) {
+                      <!-- la bobine la plus entamée d'abord : niveau 1, puis 2, puis 3 (le magasinier la reconnaît à l'œil) -->
+                      <strong class="niveau-prendre">Prenez la bobine niveau {{ l.niveau_a_prendre }}</strong>
+                    }
                   }
                   @if (l.hors_fifo) {
                     <small class="hors-fifo">hors FIFO</small>
@@ -301,6 +326,12 @@ import {
     .tete-dp { display: flex; align-items: center; justify-content: space-between; }
     .tete-dp h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 900; color: var(--k-nuit); }
     .nb-dp { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; font-size: 14px; color: #fff; background: var(--k-rouge); border-radius: 99px; }
+    .familles-dp { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .familles-dp button { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; font: inherit; font-size: 15px; font-weight: 800; color: var(--k-marine); background: var(--k-surface); border: 2px solid var(--k-bord); border-radius: 99px; }
+    .familles-dp button b { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; font-size: 13px; color: #fff; background: var(--k-gris); border-radius: 99px; }
+    .familles-dp button.actif { color: #fff; background: var(--k-marine); border-color: var(--k-marine); }
+    .familles-dp button.actif b { background: var(--k-rouge); }
+    .aucune-dp { margin: 12px 0 0; font-size: 14px; color: var(--k-gris); }
     .rafraichir-dp { display: grid; place-items: center; width: 40px; height: 40px; font-size: 19px; color: var(--k-marine); background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 50%; }
     .dp { position: relative; margin-top: 10px; padding: 12px 14px 12px 18px; background: var(--k-surface); border: 1px solid var(--k-bord); border-radius: 18px; box-shadow: var(--k-ombre); overflow: hidden; }
     .dp::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--k-rouge); }
@@ -420,6 +451,7 @@ import {
     .partiel { font-size: 15px; color: var(--k-rouge); }
     .libre { margin: -4px 0 10px; font-size: 13.5px; line-height: 1.4; color: var(--k-gris); }
     .detail .wip { align-self: flex-start; margin-top: 3px; padding: 1px 8px; font-weight: 800; color: #fff; background: #e07b00; border-radius: 999px; }
+    .detail .niveau-prendre { align-self: flex-start; margin-top: 4px; padding: 2px 10px; font-size: 15px; font-weight: 900; color: #fff; background: var(--k-rouge); border-radius: 8px; }
     .detail .hors-fifo { align-self: flex-start; margin-top: 3px; padding: 1px 8px; font-weight: 800; color: #8a4b00; background: #fff1d6; border-radius: 999px; }
     app-resultat { margin: 14px 0; }
     .resume + .k-etapes, .resume + app-resultat { margin-top: 14px; }
@@ -460,8 +492,28 @@ export class ExportPage implements OnInit {
       statut: lignes.some((l) => l.statut === 'en_attente') ? 'en_attente' : 'en_preparation',
     }));
   });
-  // demandes (pas articles) qui attendent encore
+  // demandes (pas articles) qui attendent encore : le total, toutes familles
   readonly demandesEnAttente = computed(() => this.groupesDemandes().filter((g) => g.statut === 'en_attente').length);
+  // chaque magasinier gère un produit : Toutes, Bobines, Cosses, Connecteurs (Autres : référence inconnue), avec le nombre
+  // de demandes en attente ; le choix reste sur le téléphone
+  readonly familleDemandes = signal<string>(lireFamilleDemandes());
+  readonly famillesDemandes = computed(() => {
+    const attente = this.groupesDemandes().filter((g) => g.statut === 'en_attente');
+    const nb = (cle: string) => attente.filter((g) => this.dansFamille(g.lignes, cle)).length;
+    const liste = [
+      { cle: 'tout', libelle: 'Toutes', nombre: attente.length },
+      { cle: 'bobine', libelle: 'Bobines', nombre: nb('bobine') },
+      { cle: 'cosse', libelle: 'Cosses', nombre: nb('cosse') },
+      { cle: 'connecteur', libelle: 'Connecteurs', nombre: nb('connecteur') },
+      { cle: 'autre', libelle: 'Autres', nombre: nb('autre') },
+    ];
+    return liste.filter((f) => f.cle !== 'autre' || f.nombre > 0 || this.familleDemandes() === 'autre');
+  });
+  readonly libelleFamille = computed(() => ({ bobine: 'bobines', cosse: 'cosses', connecteur: 'connecteurs', autre: 'références inconnues' })[this.familleDemandes()] ?? 'la production');
+  readonly groupesAffiches = computed(() => {
+    const f = this.familleDemandes();
+    return f === 'tout' ? this.groupesDemandes() : this.groupesDemandes().filter((g) => this.dansFamille(g.lignes, f));
+  });
   readonly demandeChoisie = signal<DemandeMateriel | null>(null);
   readonly refus = signal<number | null>(null);
   readonly motifs = ['Stock insuffisant', 'Référence pas en stock', 'Demande en double'];
@@ -483,6 +535,13 @@ export class ExportPage implements OnInit {
     const p = this.prep();
     const e = this.emplacement()?.texte;
     return p && e && p.lignes.some((l) => !l.valide && l.wip && l.emplacement === e) ? p.reference : null;
+  });
+  // Bobine WIP à prendre : le niveau le plus entamé (1, puis 2, puis 3) de la place scannée, sinon du prochain prélèvement
+  readonly niveauAPrendre = computed<string | null>(() => {
+    const p = this.prep();
+    const e = this.emplacement()?.texte;
+    const ici = p?.lignes.find((l) => !l.valide && l.wip && l.emplacement === e && l.niveau_a_prendre);
+    return ici?.niveau_a_prendre ?? null;
   });
   readonly aProduitNonRange = computed(() => !!this.prep()?.lignes.some((l) => !l.valide && l.emplacement === null));
   readonly avancement = computed(() => {
@@ -683,6 +742,19 @@ export class ExportPage implements OnInit {
     this.demandeChoisie.set(null);
     this.refus.set(null);
     void this.chargerDemandes();
+  }
+
+  private dansFamille(lignes: DemandeMateriel[], cle: string): boolean {
+    return lignes.some((l) => (l.famille ?? 'autre') === cle);
+  }
+
+  choisirFamille(cle: string): void {
+    this.familleDemandes.set(cle);
+    try {
+      localStorage.setItem(CLE_FAMILLE_DEMANDES, cle);
+    } catch {
+      // le choix sera redemandé
+    }
   }
 
   async chargerDemandes(): Promise<void> {
