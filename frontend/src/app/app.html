@@ -46,6 +46,12 @@
             <svg viewBox="0 0 24 24"><path [attr.d]="lienInventaire.icone" /></svg>
             <span>{{ lienInventaire.libelle }}</span>
           </a>
+        } @else if (estCorrection()) {
+          <span class="section">Tickets</span>
+          <a [routerLink]="lienCorrection.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienCorrection.libelle">
+            <svg viewBox="0 0 24 24"><path [attr.d]="lienCorrection.icone" /></svg>
+            <span>{{ lienCorrection.libelle }}</span>
+          </a>
         } @else {
         <span class="section">Magasin</span>
         @if (peutGerer()) {
@@ -83,6 +89,12 @@
           <a [routerLink]="lienInventaire.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienInventaire.libelle">
             <svg viewBox="0 0 24 24"><path [attr.d]="lienInventaire.icone" /></svg>
             <span>{{ lienInventaire.libelle }}</span>
+          </a>
+        }
+        @if (voitCorrection()) {
+          <a [routerLink]="lienCorrection.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienCorrection.libelle">
+            <svg viewBox="0 0 24 24"><path [attr.d]="lienCorrection.icone" /></svg>
+            <span>{{ lienCorrection.libelle }}</span>
           </a>
         }
         }

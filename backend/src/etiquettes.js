@@ -179,4 +179,53 @@ async function pdfTicketVert(t, sortie) {
   doc.end();
 }
 
-module.exports = { pdfEtiquettesTampon, pdfEtiquettesCartons, pdfTicketVert };
+// Tickets de la correction des tickets (migration 060) : une page de 115 × 75 mm par ticket, même dessin que le
+// ticket vert. Le N° de suivi est imprimé en gros (le magasinier l'a écrit au marqueur sur le produit). Le QR suit
+// le format du fournisseur : « référence;quantité;colis;lot;suffixe ».
+const NOMS_FAMILLE = { bobine: 'TICKET BOBINE', cosse: 'TICKET COSSE', connecteur: 'TICKET CONNECTEUR' };
+async function pdfTicketsCorriges(tickets, sortie) {
+  const L = 115 * MM;
+  const H = 75 * MM;
+  const doc = new PDFDocument({ size: [L, H], margin: 0, autoFirstPage: false, info: { Title: 'Tickets corrigés', Author: 'Kab-lem Tunisia' } });
+  doc._root.data.ViewerPreferences = doc.ref({ PrintScaling: 'None' });
+  doc.pipe(sortie);
+  const m = 4 * MM;
+  const cote = 32 * MM;
+  for (const t of tickets) {
+    doc.addPage({ size: [L, H], margin: 0 });
+    const png = await QRCode.toBuffer(t.qr, { errorCorrectionLevel: 'M', margin: 1, scale: 10 });
+    doc.image(png, m, m, { width: cote, height: cote });
+    doc.fillColor('#111111').font('Helvetica').fontSize(6).text(t.qr, m, m + cote + 1.5 * MM, { width: cote, align: 'center' });
+    // N° de suivi, en gros sous le QR
+    doc.font('Helvetica').fontSize(7).fillColor('#444444').text('N° de suivi', m, H - m - 17 * MM, { width: cote, align: 'center' });
+    let taille = 34;
+    const numero = `N° ${t.numero_suivi}`;
+    doc.font('Helvetica-Bold');
+    while (taille > 14 && doc.fontSize(taille).widthOfString(numero) > cote) taille -= 1;
+    doc.fontSize(taille).fillColor('#111111').text(numero, m, H - m - 13 * MM, { width: cote, align: 'center', lineBreak: false });
+
+    const x = m + cote + 4 * MM;
+    const l = L - x - m;
+    let y = m;
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#111111').text(NOMS_FAMILLE[t.famille] ?? 'TICKET', x, y, { width: l, lineBreak: false });
+    y += 6.5 * MM;
+    const ligne = (titre, valeur, tailleMax = 13) => {
+      doc.font('Helvetica').fontSize(7).fillColor('#444444').text(titre, x, y, { width: l });
+      y += 3 * MM;
+      doc.font('Helvetica-Bold');
+      let tl = tailleMax;
+      while (tl > 8 && doc.fontSize(tl).widthOfString(String(valeur)) > l) tl -= 0.5;
+      doc.fontSize(tl).fillColor('#111111').text(String(valeur), x, y, { width: l });
+      y += tl + 4;
+    };
+    ligne('Codice Articolo', t.reference, 16);
+    ligne('Lotto', `${t.lot}-${t.suffixe}`, 11);
+    ligne('Quantità', String(t.quantite).replace(/\B(?=(\d{3})+(?!\d))/g, ' '), 13);
+    ligne('Colli', t.colis, 11);
+    doc.font('Helvetica').fontSize(6.5).fillColor('#444444')
+      .text(`Correction des tickets · Kab-lem · ${t.date}`, x, H - m - 3 * MM, { width: l, lineBreak: false });
+  }
+  doc.end();
+}
+
+module.exports = { pdfEtiquettesTampon, pdfEtiquettesCartons, pdfTicketVert, pdfTicketsCorriges };

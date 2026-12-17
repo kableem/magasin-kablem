@@ -7,6 +7,8 @@ export const authGuard: CanActivateFn = (route, state) => {
   const auth = inject(AuthService);
   // rôle « inventaire » : seulement la page Inventaire
   if (auth.connecte() && auth.utilisateur()?.role === 'inventaire' && !state.url.startsWith('/inventaire')) return inject(Router).createUrlTree(['/inventaire']);
+  // rôle « correction des tickets » : seulement sa page
+  if (auth.connecte() && auth.utilisateur()?.role === 'correction_tickets' && !state.url.startsWith('/correction-tickets')) return inject(Router).createUrlTree(['/correction-tickets']);
   if (auth.connecte()) return true;
   return inject(Router).createUrlTree(['/login'], { queryParams: { retour: state.url } });
 };
@@ -29,6 +31,12 @@ export const inventaireGuard: CanActivateFn = () => {
   return role === 'inventaire' || role === 'admin' ? true : inject(Router).createUrlTree(['/stock']);
 };
 
+// Correction des tickets : rôle « correction des tickets » et administrateur
+export const correctionTicketsGuard: CanActivateFn = () => {
+  const role = inject(AuthService).utilisateur()?.role;
+  return role === 'correction_tickets' || role === 'admin' ? true : inject(Router).createUrlTree(['/stock']);
+};
+
 // Administrateur et chef de magasin (tableau de bord)
 export const gestionnaireGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
@@ -38,5 +46,6 @@ export const gestionnaireGuard: CanActivateFn = () => {
 // Page d'accueil : tableau de bord (administrateur, chef de magasin), stock (magasinier)
 export function pageAccueil(auth: AuthService): string {
   if (auth.utilisateur()?.role === 'inventaire') return '/inventaire';
+  if (auth.utilisateur()?.role === 'correction_tickets') return '/correction-tickets';
   return peutGererMagasin(auth.utilisateur()) ? '/tableau-de-bord' : '/stock';
 }

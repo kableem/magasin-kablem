@@ -99,6 +99,9 @@ app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInv
 // Inventaire des bobines (migration 054) : rôle « inventaire » et administrateur ; le mobile compte, le web montre
 app.use('/api/mobile/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.mobile);
 app.use('/api/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.web);
+// Correction des tickets (migrations 059 et 060) : rôle « correction des tickets » et administrateur
+app.use('/api/mobile/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin'), require('./routes/correction-tickets').mobile);
+app.use('/api/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin'), require('./routes/correction-tickets').web);
 // Retour WIP P1 (migration 053) : bobines revenues de la production
 app.use('/api/mobile/wip', verifierToken, exigerMagasin(), mobileWipRoutes);
 app.use('/api/mobile/gestion-stock', verifierToken, exigerRole('gestion_stock', 'admin'), mobileGestionStockRoutes);

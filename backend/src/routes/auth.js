@@ -39,8 +39,8 @@ router.post('/login', async (req, res, next) => {
       role: utilisateur.role,
     };
     // Téléphone (appareil = 'mobile') : un seul à la fois par compte ; refusé si le compte est déjà connecté sur un téléphone
-    // sauf les comptes « gestion de stock » et « inventaire » : plusieurs personnes l'ouvrent en même temps pour scanner le magasin
-    const sm = req.body.appareil === 'mobile' && !['gestion_stock', 'inventaire'].includes(utilisateur.role) ? await S.ouvrir(utilisateur.id) : null;
+    // sauf les comptes « gestion de stock », « inventaire » et « correction des tickets » : plusieurs personnes l'ouvrent en même temps
+    const sm = req.body.appareil === 'mobile' && !['gestion_stock', 'inventaire', 'correction_tickets'].includes(utilisateur.role) ? await S.ouvrir(utilisateur.id) : null;
     const token = jwt.sign(sm ? { ...profil, sm } : profil, process.env.JWT_SECRET, {
       expiresIn: process.env.JWT_EXPIRES_IN || '8h',
     });

@@ -3,7 +3,7 @@ import { codeDuNumero, estCodeValide } from './plan';
 
 // filiste (migration 048) : la production, sur le mobile seulement ; il demande du matériel au magasin
 // gestion_stock (migration 052) : compte séparé pour scanner le stock réel du magasin (session Gestion de stock)
-export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'inventaire';
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'inventaire' | 'correction_tickets';
 
 export interface Utilisateur {
   id: number;
@@ -25,6 +25,7 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   filiste: 'Filiste',
   gestion_stock: 'Gestion de stock',
   inventaire: 'Inventaire',
+  correction_tickets: 'Correction des tickets',
 };
 
 // Demande de matériel du filiste (migration 048)
