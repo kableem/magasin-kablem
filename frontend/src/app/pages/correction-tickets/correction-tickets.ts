@@ -233,7 +233,7 @@ export class CorrectionTickets {
   }
 
   estKablem(lot: string): boolean {
-    return /^20269\d{5}$/.test(lot);
+    return /^20269\d{4}$/.test(lot);
   }
 
   cas(l: Ligne): { cle: string; libelle: string } {
@@ -268,7 +268,7 @@ export class CorrectionTickets {
   toutEffacer(): void {
     const texte = prompt(
       `TOUT EFFACER : les ${this.lignes().length} produits traités et le rapport.\n\n` +
-      'Les compteurs repartent de zéro (prochain ticket : lot 2026900001, N° 1) : jetez tous les tickets imprimés pendant les essais.\n\n' +
+      'Les compteurs repartent de zéro (prochain ticket : lot 202690001, N° 1) : jetez tous les tickets imprimés pendant les essais.\n\n' +
       'Tapez EFFACER pour confirmer :'
     );
     if (texte === null) return;

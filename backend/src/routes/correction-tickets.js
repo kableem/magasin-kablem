@@ -7,7 +7,8 @@
 //   - ticket bon (vu pour la première fois) : gardé tel quel, rien à imprimer ;
 //   - quantité fausse (ou écrite au stylo), ticket unique : même lot, nouvelle quantité, ticket réimprimé ;
 //   - doublon, référence fausse, ticket incomplet (sans n° de colis ni suffixe) : NOUVEAU LOT Kab-lem 2026 9…
-//     (2026900001, 2026900002… un seul compteur sur le serveur, jamais remis à zéro), n° de colis 1, suffixe 1 ;
+//     (9 chiffres comme les lots du fournisseur : 202690001, 202690002… un seul compteur sur le serveur, jamais remis
+//     à zéro, 9 999 lots au plus), n° de colis 1, suffixe 1 ;
 //   - sans ticket (pas d'étiquette, QR illisible) : le magasinier tape la référence et la quantité ; nouveau lot.
 // Tout ticket à imprimer reçoit un N° de suivi : le magasinier l'écrit au marqueur sur le produit, et le ticket
 // imprimé le porte en gros. La référence doit exister dans le catalogue Articles (pour connaître la famille).
@@ -32,15 +33,16 @@ const { pdfTicketsCorriges } = require('../etiquettes');
 const { exigerRole } = require('../middleware/auth');
 const { construireRapport, pdfRapport, excelRapport } = require('../rapport-corrections');
 
-const LOT_KABLEM_DEBUT = 2026900000; // lot Kab-lem = 2026900000 + compteur (2026900001…)
-const LOT_KABLEM_MAX = 99999;
+const LOT_KABLEM_DEBUT = 202690000; // lot Kab-lem = 202690000 + compteur (202690001…), 9 chiffres comme le fournisseur
+const LOT_KABLEM_MAX = 9999;
 const MINUTES_MEME_PRODUIT = 2; // doublon scanné par la même personne juste avant : « C'est le même produit ? »
 const ENVOI = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const refus = (status, message, donnees) => Object.assign(new Error(message), { status, donnees });
 
-const qrTicket = (t) => `${t.reference};${t.quantite};${t.colis};${t.lot};${t.suffixe}`;
+// même forme que le ticket de l'entreprise : quantité sur 5 chiffres (« F0503;05000;9;202615750;1 »)
+const qrTicket = (t) => `${t.reference};${String(t.quantite).padStart(5, '0')};${t.colis};${t.lot};${t.suffixe}`;
 const cleTicket = (t) => `${t.reference}|${t.lot}-${t.suffixe}|${Number(t.colis)}`;
-const estLotKablem = (lot) => /^20269\d{5}$/.test(String(lot ?? ''));
+const estLotKablem = (lot) => /^20269\d{4}$/.test(String(lot ?? ''));
 
 // Prochaine valeur d'un compteur (dans la transaction : deux téléphones n'ont jamais le même numéro)
 async function suivant(connexion, nom) {
@@ -215,17 +217,16 @@ web.get('/tickets', async (req, res, next) => {
     if (!ids.length) throw refus(400, 'Aucun ticket choisi.');
     if (ids.length > MAX_PDF) throw refus(400, `${MAX_PDF} tickets au plus par impression.`);
     const [l] = await db.query(
-      `SELECT id, reference, famille, quantite, lot, colis, suffixe, qr, numero_suivi FROM corrections_tickets
+      `SELECT id, type, reference, famille, quantite, lot, colis, suffixe, qr, numero_suivi,
+              DATE_FORMAT(date_scan, '%d/%m/%Y') AS date FROM corrections_tickets
        WHERE id IN (?) AND type <> 'bon' ORDER BY numero_suivi`, [ids]
     );
     if (!l.length) throw refus(404, 'Rien à imprimer : ces tickets sont bons (gardés tels quels) ou n\'existent plus.');
     await db.query('UPDATE corrections_tickets SET nb_impressions = nb_impressions + 1, imprime_le = NOW() WHERE id IN (?)', [l.map((x) => x.id)]);
-    const d = new Date();
-    const date = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
     res.setHeader('Content-Type', 'application/pdf');
     const nom = l.length === 1 ? `ticket-N${l[0].numero_suivi}` : `tickets-N${l[0].numero_suivi}-a-N${l[l.length - 1].numero_suivi}`;
     res.setHeader('Content-Disposition', `inline; filename="${nom}.pdf"`);
-    await pdfTicketsCorriges(l.map((x) => ({ ...x, date })), res);
+    await pdfTicketsCorriges(l, res); // Qtà Totale = quantité du ticket, en haut et en bas
   } catch (err) { next(err); }
 });
 
@@ -259,7 +260,7 @@ web.get('/rapport/excel', async (req, res, next) => {
 });
 
 // Tout effacer (essais avant la vraie campagne) : tous les produits traités, et les compteurs repartent de zéro
-// (prochain lot 2026900001, prochain N° 1). Les tickets imprimés pendant les essais doivent être jetés.
+// (prochain lot 202690001, prochain N° 1). Les tickets imprimés pendant les essais doivent être jetés.
 web.delete('/', exigerRole('admin'), async (req, res, next) => {
   const connexion = await db.getConnection();
   try {
@@ -268,7 +269,7 @@ web.delete('/', exigerRole('admin'), async (req, res, next) => {
     const [r] = await connexion.query('DELETE FROM corrections_tickets');
     await connexion.query("UPDATE compteurs SET valeur = 0 WHERE nom IN ('lot_kablem', 'suivi_correction')");
     await connexion.commit();
-    res.json({ message: `Tout est effacé (${r.affectedRows} produit(s)). Prochain ticket : lot 2026900001, N° 1. Jetez les tickets imprimés pendant les essais.` });
+    res.json({ message: `Tout est effacé (${r.affectedRows} produit(s)). Prochain ticket : lot 202690001, N° 1. Jetez les tickets imprimés pendant les essais.` });
   } catch (err) {
     await connexion.rollback().catch(() => {});
     next(err);
