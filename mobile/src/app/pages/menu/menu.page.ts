@@ -96,20 +96,22 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
             </span>
             <ion-icon class="fleche" name="chevron-forward"></ion-icon>
           </a>
-          <a class="carte correction k-apparait" routerLink="/correction-tickets" style="animation-delay: 150ms">
-            <span class="bulle"><ion-icon name="create-outline"></ion-icon></span>
-            <span class="texte">
-              <strong>Correction des tickets</strong>
-              <small>Corriger les tickets des produits</small>
-            </span>
-            <ion-icon class="fleche" name="chevron-forward"></ion-icon>
-          </a>
           <a class="carte ranger k-apparait" routerLink="/gestion-stock" style="animation-delay: 150ms">
             <span class="bulle"><ion-icon name="layers-outline"></ion-icon></span>
             <span class="texte">
               <strong>Gestion de stock</strong>
               <small>Mettre le stock réel du magasin dans l'application</small>
               <span class="etapes"><i>Emplacement</i><i>Étiquettes</i><i>Terminer</i></span>
+            </span>
+            <ion-icon class="fleche" name="chevron-forward"></ion-icon>
+          </a>
+        }
+        @if (voitCorrection()) {
+          <a class="carte correction k-apparait" routerLink="/correction-tickets" style="animation-delay: 150ms">
+            <span class="bulle"><ion-icon name="create-outline"></ion-icon></span>
+            <span class="texte">
+              <strong>Correction des tickets</strong>
+              <small>Corriger les tickets des produits</small>
             </span>
             <ion-icon class="fleche" name="chevron-forward"></ion-icon>
           </a>
@@ -180,6 +182,8 @@ export class MenuPage implements ViewWillEnter {
   private demandes = inject(DemandesService);
   // administrateur seulement : aussi la session Gestion de stock
   readonly gestionnaire = computed(() => this.auth.session()?.utilisateur.role === 'admin');
+  // correction des tickets : administrateur et chef de magasin (le chef n'efface rien)
+  readonly voitCorrection = computed(() => ['admin', 'chef_magasin'].includes(this.auth.session()?.utilisateur.role ?? ''));
   readonly demandesProduction = signal(0); // demandes de la production en attente (filistes)
   readonly enLigne = signal(navigator.onLine);
   readonly salutation = new Date().getHours() < 18 ? 'Bonjour' : 'Bonsoir';

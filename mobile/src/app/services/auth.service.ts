@@ -112,9 +112,9 @@ export const connecteGuard: CanActivateFn = (_route, etat) => {
     // compte « inventaire » (migration 054) : seulement l'inventaire des bobines ; l'administrateur l'a aussi
     if (s.utilisateur.role === 'inventaire') return page === '/inventaire-bobines' ? true : inject(Router).createUrlTree(['/inventaire-bobines']);
     if (page === '/inventaire-bobines' && s.utilisateur.role !== 'admin') return inject(Router).createUrlTree(['/menu']);
-    // compte « correction des tickets » (migration 059) : sa seule page ; l'administrateur l'a aussi
+    // compte « correction des tickets » (migration 059) : sa seule page ; l'administrateur et le chef de magasin l'ont aussi
     if (s.utilisateur.role === 'correction_tickets') return page === '/correction-tickets' ? true : inject(Router).createUrlTree(['/correction-tickets']);
-    if (page === '/correction-tickets' && s.utilisateur.role !== 'admin') return inject(Router).createUrlTree(['/menu']);
+    if (page === '/correction-tickets' && s.utilisateur.role !== 'admin' && s.utilisateur.role !== 'chef_magasin') return inject(Router).createUrlTree(['/menu']);
     if (s.utilisateur.role === 'gestion_stock') return page === '/gestion-stock' ? true : inject(Router).createUrlTree(['/gestion-stock']);
     if (page === '/gestion-stock' && s.utilisateur.role !== 'admin') return inject(Router).createUrlTree(['/menu']);
     return page === '/demande' ? inject(Router).createUrlTree(['/menu']) : true;

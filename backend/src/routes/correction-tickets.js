@@ -22,6 +22,7 @@
 //   GET  /tickets?ids=1,2    PDF des tickets à coller (une page 115 × 75 mm par ticket, N° de suivi en gros)
 //   GET  /rapport?du=&au=    rapport pour la direction (anomalies par motif, famille, référence, jour, personne)
 //   GET  /rapport/pdf, /rapport/excel   le même rapport en PDF (A4) et en Excel
+//   GET  /journal?du=&au=&matricule=   journal : ce que chaque matricule a fait, ses chiffres ; /journal/excel
 //   DELETE /  { confirmation: 'EFFACER' }  administrateur : tout effacer (essais) et remettre les compteurs à zéro
 //   DELETE /:id              administrateur : annule une validation faite par erreur (le ticket scanné redevient
 //                            « nouveau » ; le lot 2026 9… et le N° de suivi donnés ne servent plus jamais)
@@ -32,6 +33,7 @@ const { normaliserReference } = require('../articles');
 const { pdfTicketsCorriges } = require('../etiquettes');
 const { exigerRole } = require('../middleware/auth');
 const { construireRapport, pdfRapport, excelRapport } = require('../rapport-corrections');
+const { construireJournal, excelJournal } = require('../journal-tickets');
 
 const LOT_KABLEM_DEBUT = 202690000; // lot Kab-lem = 202690000 + compteur (202690001…), 9 chiffres comme le fournisseur
 const LOT_KABLEM_MAX = 9999;
@@ -203,7 +205,8 @@ web.get('/', async (req, res, next) => {
       `SELECT c.id, c.type, c.motif, c.reference, c.famille, c.quantite, c.lot, c.colis, c.suffixe, c.qr, c.numero_suivi,
               c.reference_ancienne, c.quantite_ancienne, c.qr_ancien, c.nb_impressions,
               DATE_FORMAT(c.imprime_le, '%Y-%m-%dT%H:%i:%s') AS imprime_le,
-              DATE_FORMAT(c.date_scan, '%Y-%m-%dT%H:%i:%s') AS date_scan, u.matricule
+              DATE_FORMAT(c.date_scan, '%Y-%m-%dT%H:%i:%s') AS date_scan, u.matricule,
+              NULLIF(TRIM(CONCAT(COALESCE(u.prenom, ''), ' ', COALESCE(u.nom, ''))), '') AS nom
        FROM corrections_tickets c LEFT JOIN utilisateurs u ON u.id = c.utilisateur_id
        ORDER BY c.id DESC`
     );
@@ -250,11 +253,29 @@ web.get('/rapport/pdf', async (req, res, next) => {
 
 web.get('/rapport/excel', async (req, res, next) => {
   try {
-    const r = await construireRapport(db, periode(req.query));
+    const r = await construireRapport(db, periode(req.query), { produits: true });
     const wb = excelRapport(r);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${nomRapport(r)}.xlsx"`);
     await wb.xlsx.write(res);
+    res.end();
+  } catch (err) { next(err); }
+});
+
+// Journal (2026-12-19) : chaque matricule, ce qu'il a fait et ses chiffres
+const nomJournal = (j) => `journal-correction-tickets${j.matricule ? '-' + j.matricule.replace(/[^\w-]/g, '') : ''}${j.periode.du ? '-du-' + j.periode.du : ''}${j.periode.au ? '-au-' + j.periode.au : ''}`;
+web.get('/journal', async (req, res, next) => {
+  try {
+    res.json(await construireJournal(db, { ...periode(req.query), matricule: req.query.matricule }));
+  } catch (err) { next(err); }
+});
+
+web.get('/journal/excel', async (req, res, next) => {
+  try {
+    const j = await construireJournal(db, { ...periode(req.query), matricule: req.query.matricule });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${nomJournal(j)}.xlsx"`);
+    await excelJournal(j).xlsx.write(res);
     res.end();
   } catch (err) { next(err); }
 });

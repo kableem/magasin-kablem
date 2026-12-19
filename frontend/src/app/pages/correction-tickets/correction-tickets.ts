@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ToastService } from '../../services/toast';
 import { AuthService } from '../../services/auth';
 import { RapportCorrections } from './rapport-corrections';
+import { JournalTickets } from './journal-tickets';
 
 // Correction des tickets (migrations 059 et 060, décision du 2026-12-17) : rôle « Correction des tickets » et
 // administrateur. Les téléphones scannent chaque produit du magasin ; ici, le bureau voit tout ce qui a été fait et
@@ -28,6 +29,7 @@ interface Ligne {
   imprime_le: string | null;
   date_scan: string;
   matricule: string | null;
+  nom: string | null;
 }
 type Filtre = 'tout' | 'imprimer' | 'bon' | 'doublon' | 'quantite' | 'reference' | 'sans_ticket';
 
@@ -36,7 +38,7 @@ const FAMILLES: Record<string, string | undefined> = { bobine: 'Bobine', cosse: 
 
 @Component({
   selector: 'app-correction-tickets',
-  imports: [FormsModule, RapportCorrections],
+  imports: [FormsModule, RapportCorrections, JournalTickets],
   template: `
     <div class="page-entete">
       <div>
@@ -47,7 +49,7 @@ const FAMILLES: Record<string, string | undefined> = { bobine: 'Bobine', cosse: 
         @if (vue() === 'suivi') {
         <button type="button" class="btn btn-secondaire" (click)="charger()">Rafraîchir</button>
         <button type="button" class="btn btn-principal" [disabled]="!aImprimer().length || impression() !== null" (click)="imprimerTout()">
-          {{ impression() === 'tout' ? 'Préparation…' : 'Imprimer les nouveaux (' + min(aImprimer().length) + ')' }}
+          {{ impression() === 'tout' ? 'Préparation…' : 'Imprimer les nouveaux' + (matricule() ? ' de ' + matricule() : '') + ' (' + min(aImprimer().length) + ')' }}
         </button>
         }
         @if (estAdmin()) {
@@ -58,15 +60,18 @@ const FAMILLES: Record<string, string | undefined> = { bobine: 'Bobine', cosse: 
 
     <div class="vues" role="tablist">
       <button type="button" role="tab" [class.actif]="vue() === 'suivi'" (click)="vue.set('suivi')">Suivi et impression</button>
-      <button type="button" role="tab" [class.actif]="vue() === 'rapport'" (click)="vue.set('rapport')">Rapport pour la direction</button>
+      <button type="button" role="tab" [class.actif]="vue() === 'rapport'" (click)="vue.set('rapport')">Rapport</button>
+      <button type="button" role="tab" [class.actif]="vue() === 'journal'" (click)="vue.set('journal')">Journal</button>
     </div>
 
     @if (vue() === 'rapport') {
       <app-rapport-corrections />
+    } @else if (vue() === 'journal') {
+      <app-journal-tickets />
     } @else {
 
     <div class="stats">
-      <div class="stat"><span>Produits scannés</span><strong>{{ lignes().length }}</strong></div>
+      <div class="stat"><span>Produits scannés</span><strong>{{ duMatricule().length }}</strong></div>
       <div class="stat stat-vert"><span>Tickets bons (gardés)</span><strong>{{ nb('bon') }}</strong></div>
       <div class="stat stat-orange"><span>Tickets à imprimer · imprimés</span><strong>{{ aImprimer().length }} · {{ imprimes() }}</strong></div>
       <div class="stat stat-rouge"><span>Doublons trouvés</span><strong>{{ nbMotif('doublon') }}</strong></div>
@@ -84,6 +89,12 @@ const FAMILLES: Record<string, string | undefined> = { bobine: 'Bobine', cosse: 
           <option value="quantite">Quantité corrigée</option>
           <option value="reference">Référence corrigée</option>
           <option value="sans_ticket">Sans ticket / illisible / incomplet</option>
+        </select>
+        <select [ngModel]="matricule()" (ngModelChange)="matricule.set($event)" aria-label="Matricule" [class.choisi]="!!matricule()">
+          <option value="">Tous les matricules</option>
+          @for (p of personnes(); track p.matricule) {
+            <option [value]="p.matricule">{{ p.matricule }}{{ p.nom ? ' · ' + p.nom : '' }} — {{ p.aImprimer }} à imprimer</option>
+          }
         </select>
       </div>
 
@@ -147,6 +158,7 @@ const FAMILLES: Record<string, string | undefined> = { bobine: 'Bobine', cosse: 
     .actions-entete { display: flex; gap: 10px; }
     .outils { flex-wrap: wrap; align-items: center; }
     .chercher { flex: 1; min-width: 240px; }
+    select.choisi { font-weight: 700; color: var(--nuit); border-color: var(--nuit); background-color: #eef3fc; }
     .defile { overflow-x: auto; }
     .vide { margin: 18px 4px; color: var(--gris); }
     .nb { text-align: right; }
@@ -191,13 +203,31 @@ export class CorrectionTickets {
   readonly filtre = signal<Filtre>('tout');
   readonly limite = signal(500);
   readonly impression = signal<number | 'tout' | null>(null);
-  readonly vue = signal<'suivi' | 'rapport'>('suivi');
+  readonly vue = signal<'suivi' | 'rapport' | 'journal'>('suivi');
   readonly effacement = signal(false);
+
+  // matricule choisi : le tableau et « Imprimer les nouveaux » ne prennent que ses produits
+  readonly matricule = signal('');
+  readonly duMatricule = computed(() => {
+    const m = this.matricule();
+    return m ? this.lignes().filter((l) => l.matricule === m) : this.lignes();
+  });
+  // liste du menu : chaque matricule qui a scanné, avec son nom et ses tickets pas encore imprimés
+  readonly personnes = computed(() => {
+    const p = new Map<string, { matricule: string; nom: string | null; aImprimer: number }>();
+    for (const l of this.lignes()) {
+      if (!l.matricule) continue;
+      const x = p.get(l.matricule) ?? { matricule: l.matricule, nom: l.nom, aImprimer: 0 };
+      if (l.type !== 'bon' && !l.nb_impressions) x.aImprimer++;
+      p.set(l.matricule, x);
+    }
+    return [...p.values()].sort((a, b) => a.matricule.localeCompare(b.matricule, 'fr', { numeric: true }));
+  });
 
   readonly filtrees = computed(() => {
     const q = this.recherche().trim().toUpperCase();
     const f = this.filtre();
-    return this.lignes().filter((l) => {
+    return this.duMatricule().filter((l) => {
       if (f === 'imprimer' && (l.type === 'bon' || l.nb_impressions)) return false;
       if (f === 'bon' && l.type !== 'bon') return false;
       if (f === 'quantite' && l.type !== 'quantite') return false;
@@ -210,9 +240,9 @@ export class CorrectionTickets {
   });
   readonly affichees = computed(() => this.filtrees().slice(0, this.limite()));
   // nouveaux tickets pas encore imprimés, dans l'ordre des N°
-  readonly aImprimer = computed(() => this.lignes().filter((l) => l.type !== 'bon' && !l.nb_impressions)
+  readonly aImprimer = computed(() => this.duMatricule().filter((l) => l.type !== 'bon' && !l.nb_impressions)
     .sort((a, b) => (a.numero_suivi ?? 0) - (b.numero_suivi ?? 0)));
-  readonly imprimes = computed(() => this.lignes().filter((l) => l.type !== 'bon' && l.nb_impressions > 0).length);
+  readonly imprimes = computed(() => this.duMatricule().filter((l) => l.type !== 'bon' && l.nb_impressions > 0).length);
 
   constructor() {
     this.charger();
@@ -225,11 +255,11 @@ export class CorrectionTickets {
   }
 
   nb(type: Type): number {
-    return this.lignes().filter((l) => l.type === type).length;
+    return this.duMatricule().filter((l) => l.type === type).length;
   }
 
   nbMotif(motif: string): number {
-    return this.lignes().filter((l) => l.motif === motif).length;
+    return this.duMatricule().filter((l) => l.motif === motif).length;
   }
 
   estKablem(lot: string): boolean {
@@ -323,7 +353,7 @@ export class CorrectionTickets {
         setTimeout(() => URL.revokeObjectURL(url), 120000);
         const maintenant = new Date().toISOString();
         this.lignes.update((l) => l.map((x) => (ids.includes(x.id) ? { ...x, nb_impressions: x.nb_impressions + 1, imprime_le: maintenant } : x)));
-        if (tout) this.toast.afficher(`${ids.length} ticket(s) envoyés à l'impression.`);
+        if (tout) this.toast.afficher(`${ids.length} ticket(s) envoyés à l'impression${this.matricule() ? ' (matricule ' + this.matricule() + ')' : ''}.`);
       },
       error: async (e: HttpErrorResponse) => {
         this.impression.set(null);

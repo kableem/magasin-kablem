@@ -180,57 +180,112 @@ async function pdfTicketVert(t, sortie) {
   doc.end();
 }
 
-// Tickets de la correction des tickets (migration 060) : même forme que le ticket vert « ACCETTATO » de l'entreprise
-// (décision du directeur, 2026-12-18 : l'auditeur ne doit voir aucune différence). Une page de 115 × 75 mm par ticket.
-//   - en haut : ACCETTATO, « Lotto <lot>-<suffixe> / <qté totale> », et le N° de suivi en petit sous la qté totale ;
-//     la quantité totale est toujours la quantité du ticket (Confezione), demande du directeur ;
-//   - Codice Articolo et le QR de la référence seule (celui que le filiste scanne pour une demande) ;
-//   - la date, la référence en gros, Confezione et son code-barres Code 128 (pas de « colis / nombre de colis » :
-//     retiré à la demande du directeur ; le n° de colis reste dans le QR) ;
-//   - le code-barres « Lotto » et la Qtà Totale (en noir, comme le reste : demande du directeur) ; en bas à droite le QR complet et son texte ;
-//   - le nom du fournisseur reste vide (inconnu pour un ticket refait).
+// Tickets de la correction des tickets (migration 060) : copie du ticket vert « ACCETTATO » de l'entreprise
+// (décision du directeur, 2026-12-18 : l'auditeur ne doit voir aucune différence).
+// Positions et tailles mesurées le 2026-12-18 sur une photo du vrai ticket (F0488 du 04/11/2026) collé à côté d'un de
+// nos tickets imprimés ; la photo a été redressée en millimètres en prenant notre ticket comme règle :
+//   - étiquette 106,7 × 76,2 mm ; écriture Helvetica (Arial), sans crénage, comme leur logiciel : 7 pt presque partout
+//     (gras pour les libellés, le lot et le texte du QR), date 9 pt, ACCETTATO 10 pt gras, référence 12 pt gras,
+//     Qtà Totale 6 pt gras, N° de suivi 6,5 pt à la place de leur petit chiffre en haut à droite ;
+//   - cadre en traits fins (un point d'imprimante) : en haut, à droite, sous l'en-tête et sous le QR de la référence ;
+//   - QR de la référence seule 11,8 mm (version 2 comme le leur), QR complet 15,2 mm ; codes-barres Code 128 de la
+//     quantité (17,8 mm) et du lot (28,8 mm, notre lot) ; la quantité totale est la quantité du ticket (directeur) ;
+//   - pas de « colis / nombre de colis » (le n° de colis reste dans le QR), nom du fournisseur laissé vide.
+// Les positions ci-dessous sont dans le repère de l'étiquette (coin haut gauche, mm). La page PDF reste 115 × 75 mm et
+// tout est décalé de TICKET_DECALAGE_X_MM / TICKET_DECALAGE_Y_MM (backend/.env, 2,2 et 0 par défaut) : sur l'imprimante
+// Brother TJ du magasin (pilote : papier 117,6 × 75,9 mm, 300 dpi), PDF imprimé en « taille réelle », le bord gauche
+// de l'étiquette tombe à 2,2 mm du bord gauche de la page. Le contenu s'arrête à 102 mm du bord : rien n'est coupé.
 // t : { reference, quantite, lot, suffixe, qr, numero_suivi, date }
+const reglage = (nom, defaut) => {
+  const v = Number(String(process.env[nom] ?? '').trim().replace(',', '.'));
+  return String(process.env[nom] ?? '').trim() !== '' && Number.isFinite(v) ? v : defaut;
+};
 async function pdfTicketsCorriges(tickets, sortie) {
-  const L = 115 * MM;
-  const H = 75 * MM;
-  const doc = new PDFDocument({ size: [L, H], margin: 0, autoFirstPage: false, info: { Title: 'Tickets', Author: 'Kab-lem Tunisia' } });
+  const DX = reglage('TICKET_DECALAGE_X_MM', 2.2);
+  const DY = reglage('TICKET_DECALAGE_Y_MM', 0);
+  const taillePage = [115 * MM, 75 * MM];
+  const doc = new PDFDocument({ size: taillePage, margin: 0, autoFirstPage: false, info: { Title: 'Tickets', Author: 'Kab-lem Tunisia' } });
   doc._root.data.ViewerPreferences = doc.ref({ PrintScaling: 'None' });
   doc.pipe(sortie);
-  const mm = (v) => v * MM;
-  const texte = (t, x, y, { taille = 9, gras = false, couleur = '#111111', largeur, align = 'left' } = {}) => {
-    doc.font(gras ? 'Helvetica-Bold' : 'Helvetica').fontSize(taille).fillColor(couleur);
-    if (largeur) while (taille > 6 && doc.widthOfString(String(t)) > mm(largeur)) doc.fontSize((taille -= 0.5));
-    doc.text(String(t), mm(x), mm(y), { width: largeur ? mm(largeur) : undefined, align, lineBreak: false });
+  const X = (v) => (v + DX) * MM;
+  const Y = (v) => (v + DY) * MM;
+  // texte sans crénage : chaque caractère à sa chasse normale (comme l'impression de l'entreprise) ;
+  // x = début du texte (ancre « gauche »), sa fin (« droite ») ou son milieu (« centre ») ; base = ligne de base, en mm
+  const ecrire = (valeur, x, base, taille, { gras = false, ancre = 'gauche', largeurMax } = {}) => {
+    const s = String(valeur ?? '');
+    if (!s) return;
+    doc.font(gras ? 'Helvetica-Bold' : 'Helvetica').fontSize(taille);
+    let chasses = [...s].map((c) => doc.widthOfString(c));
+    let largeur = chasses.reduce((a, b) => a + b, 0);
+    if (largeurMax && largeur > largeurMax * MM) { // référence très longue : plus petite pour garder sa place
+      const k = (largeurMax * MM) / largeur;
+      taille *= k;
+      doc.fontSize(taille);
+      chasses = chasses.map((c) => c * k);
+      largeur *= k;
+    }
+    let cx = X(x) - (ancre === 'droite' ? largeur : ancre === 'centre' ? largeur / 2 : 0);
+    const haut = Y(base) - (doc._font.ascender / 1000) * taille;
+    [...s].forEach((c, i) => {
+      if (c !== ' ') doc.text(c, cx, haut, { lineBreak: false });
+      cx += chasses[i];
+    });
   };
-  const ligne = (x1, y1, x2, y2) => doc.moveTo(mm(x1), mm(y1)).lineTo(mm(x2), mm(y2)).lineWidth(0.6).strokeColor('#111111').stroke();
+  const trait = (x1, y1, x2, y2) => doc.moveTo(X(x1), Y(y1)).lineTo(X(x2), Y(y2)).lineWidth(0.25).strokeColor('#000000').stroke();
+  const qr = async (texte, x, y, taille, version) => {
+    // dessiné en carrés (vectoriel) : bords nets à l'impression et PDF plus rapide qu'avec une image
+    let code;
+    try {
+      code = QRCode.create(texte, { errorCorrectionLevel: 'M', version });
+    } catch { // texte trop long pour la version demandée : version automatique
+      code = QRCode.create(texte, { errorCorrectionLevel: 'M' });
+    }
+    const n = code.modules.size;
+    const pas = (taille * MM) / n;
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n;) {
+        if (!code.modules.get(r, c)) { c++; continue; }
+        const debut = c;
+        while (c < n && code.modules.get(r, c)) c++;
+        doc.rect(X(x) + debut * pas, Y(y) + r * pas, (c - debut) * pas, pas);
+      }
+    }
+    doc.fill('#000000');
+  };
   for (const t of tickets) {
-    doc.addPage({ size: [L, H], margin: 0 });
-    const total = t.quantite; // Qtà Totale = Confezione
-    // bandeau du haut
-    texte('ACCETTATO', 15, 2.4, { taille: 12, gras: true });
-    texte('Lotto', 62, 2.6, { taille: 9.5 });
-    texte(`${t.lot}-${t.suffixe}  /`, 71, 2.6, { taille: 9.5, gras: true });
-    texte(total, 95, 2.6, { taille: 9.5, largeur: 16, align: 'right' });
-    ligne(20, 6.8, 111, 6.8);
-    texte(t.numero_suivi ?? '', 95, 8.2, { taille: 6.5, largeur: 16, align: 'right' }); // N° de suivi, petit
-    // référence : libellé et QR de la référence seule
-    texte('Codice Articolo', 1.5, 7.6, { taille: 9 });
-    doc.image(await QRCode.toBuffer(t.reference, { errorCorrectionLevel: 'M', margin: 0, scale: 8 }), mm(24), mm(7.8), { width: mm(13), height: mm(13) });
-    ligne(1, 22.3, 111, 22.3);
-    texte(t.date, 1.5, 24.4, { taille: 11 });
-    texte(t.reference, 24, 23.6, { taille: 15, gras: true, largeur: 50 });
-    texte('Confezione', 1.5, 41.6, { taille: 10 });
-    texte(t.quantite, 21, 41.2, { taille: 10.5 });
-    dessinerCode128(doc, String(t.quantite), mm(3), mm(47), mm(30), mm(15));
-    // code-barres du lot et quantité totale
-    texte(t.lot, 74, 29.5, { taille: 10, largeur: 30, align: 'center' });
-    texte('Lotto', 57.5, 35.2, { taille: 10 });
-    dessinerCode128(doc, String(t.lot), mm(68), mm(33.5), mm(37), mm(12));
-    texte('Qtà Totale', 71, 47.6, { taille: 9, gras: true });
-    texte(total, 89, 47.4, { taille: 10.5 });
-    // QR complet et son texte
-    doc.image(await QRCode.toBuffer(t.qr, { errorCorrectionLevel: 'M', margin: 0, scale: 8 }), mm(78.5), mm(52.5), { width: mm(17), height: mm(17) });
-    texte(t.qr, 60, 70.2, { taille: 10, gras: true, largeur: 52, align: 'right' });
+    doc.addPage({ size: taillePage, margin: 0 });
+    doc.fillColor('#000000');
+    const total = t.quantite; // Qtà Totale = Confezione (demande du directeur)
+    // cadre
+    trait(0, 3.75, 102, 3.75);
+    trait(102, 3.75, 102, 75);
+    trait(20.5, 10.65, 102, 10.65);
+    trait(0, 25.62, 102, 25.62);
+    // en-tête : ACCETTATO, « Lotto <lot>-<suffixe>  / <total> », N° de suivi en petit dessous à droite
+    ecrire('ACCETTATO', 16.33, 8.57, 10, { gras: true });
+    ecrire('Lotto', 57.81, 8.49, 7, { gras: true });
+    ecrire(`${t.lot}-${t.suffixe}  /`, 67.79, 8.48, 7, { gras: true });
+    ecrire(total, 99.88, 8.65, 7, { gras: true, ancre: 'droite' });
+    ecrire(t.numero_suivi, 100.13, 13.86, 6.5, { ancre: 'droite' });
+    // Codice Articolo et le QR de la référence seule (celui que le filiste scanne pour une demande)
+    ecrire('Codice Articolo', 1.54, 12.66, 7);
+    await qr(t.reference, 23.95, 11.95, 11.8, 2);
+    // date de la correction et référence
+    ecrire(t.date, 3.33, 29.51, 9);
+    ecrire(t.reference, 21.83, 29.98, 12, { gras: true, largeurMax: 78 });
+    // quantité et son code-barres
+    ecrire('Confezione', 1.59, 44.06, 7, { gras: true });
+    ecrire(t.quantite, 18.32, 43.39, 7);
+    dessinerCode128(doc, String(t.quantite), X(11.9), Y(45.85), 17.8 * MM, 12.15 * MM);
+    // lot : numéro, code-barres, quantité totale
+    ecrire(t.lot, 78.61, 34.35, 7, { gras: true, ancre: 'centre' });
+    ecrire('Lotto', 52.46, 38.12, 7, { gras: true });
+    dessinerCode128(doc, String(t.lot), X(62.2), Y(36.35), 28.8 * MM, 10.9 * MM);
+    ecrire('Qtà Totale', 65.01, 50.4, 6, { gras: true });
+    ecrire(total, 77.7, 50.44, 7);
+    // QR complet « référence;quantité;colis;lot;suffixe » et son texte
+    await qr(t.qr, 67.3, 53.7, 15.2);
+    ecrire(t.qr, 99.84, 73.25, 7, { gras: true, ancre: 'droite' });
   }
   doc.end();
 }

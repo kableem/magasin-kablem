@@ -100,8 +100,9 @@ app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInv
 app.use('/api/mobile/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.mobile);
 app.use('/api/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.web);
 // Correction des tickets (migrations 059 et 060) : rôle « correction des tickets » et administrateur
-app.use('/api/mobile/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin'), require('./routes/correction-tickets').mobile);
-app.use('/api/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin'), require('./routes/correction-tickets').web);
+// chef de magasin aussi (2026-12-19) : il corrige et imprime, mais n'efface rien (DELETE réservés à l'administrateur)
+app.use('/api/mobile/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin', 'chef_magasin'), require('./routes/correction-tickets').mobile);
+app.use('/api/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin', 'chef_magasin'), require('./routes/correction-tickets').web);
 // Retour WIP P1 (migration 053) : bobines revenues de la production
 app.use('/api/mobile/wip', verifierToken, exigerMagasin(), mobileWipRoutes);
 app.use('/api/mobile/gestion-stock', verifierToken, exigerRole('gestion_stock', 'admin'), mobileGestionStockRoutes);

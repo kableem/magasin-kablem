@@ -34,7 +34,7 @@ export const inventaireGuard: CanActivateFn = () => {
 // Correction des tickets : rôle « correction des tickets » et administrateur
 export const correctionTicketsGuard: CanActivateFn = () => {
   const role = inject(AuthService).utilisateur()?.role;
-  return role === 'correction_tickets' || role === 'admin' ? true : inject(Router).createUrlTree(['/stock']);
+  return role === 'correction_tickets' || role === 'admin' || role === 'chef_magasin' ? true : inject(Router).createUrlTree(['/stock']);
 };
 
 // Administrateur et chef de magasin (tableau de bord)
