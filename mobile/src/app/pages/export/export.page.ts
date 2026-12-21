@@ -7,7 +7,7 @@ import { AlertController, IonButton, IonContent, IonFooter, IonIcon, IonSpinner,
 import { addIcons } from 'ionicons';
 import {
   checkmark, closeOutline, qrCodeOutline, remove, add, arrowForward, alertCircle, cubeOutline, flagOutline, layersOutline, homeOutline, searchOutline, closeCircle,
-  personOutline, timeOutline, chatbubbleOutline, playOutline, refreshOutline, flash,
+  personOutline, timeOutline, chatbubbleOutline, playOutline, refreshOutline, flash, checkmarkCircle, personCircle,
 } from 'ionicons/icons';
 import { Lecture, ScannerComponent } from '../../composants/scanner.component';
 import { ResultatComponent } from '../../composants/resultat.component';
@@ -75,6 +75,10 @@ function lireFamilleDemandes(): string {
                 }
                 <div class="dp-l1">
                   <b>Demande{{ g.lignes.length > 1 ? ' · ' + g.lignes.length + ' articles' : '' }}</b>
+                  @if (g.lignes.length > 1) {
+                    <!-- plusieurs magasiniers se partagent la demande : combien d'articles sont déjà faits -->
+                    <span class="dp-avance" [class.complet]="g.faits === g.lignes.length">{{ g.faits }} / {{ g.lignes.length }} faits</span>
+                  }
                   <span class="dp-dest"><ion-icon name="flag-outline"></ion-icon>{{ g.destination }}</span>
                 </div>
                 <!-- date, heure et matricule de la demande, chacun dans sa case -->
@@ -89,8 +93,17 @@ function lireFamilleDemandes(): string {
                       <b class="mono">{{ d.reference }}</b>
                       <span><strong>Quantité : {{ d.quantite ?? '—' }}</strong> · en stock : {{ d.disponible ?? 0 }}</span>
                     </div>
-                    @if (d.statut === 'en_preparation') {
-                      <p class="dp-info">En préparation</p>
+                    <!-- gestion par article : chaque article porte le matricule de qui le prépare, l'a sorti ou refusé -->
+                    @if (d.statut === 'servie') {
+                      <p class="dp-qui fait"><ion-icon name="checkmark-circle"></ion-icon>Sorti par <b class="mono">{{ d.magasinier_matricule ?? '—' }}</b>{{ d.magasinier_nom ? ' · ' + d.magasinier_nom : '' }}{{ d.date_fin ? ' à ' + (d.date_fin | date: 'HH:mm') : '' }}</p>
+                    } @else if (d.statut === 'refusee') {
+                      <p class="dp-qui refuse"><ion-icon name="close-circle"></ion-icon>Refusé par <b class="mono">{{ d.magasinier_matricule ?? '—' }}</b> : {{ d.motif_refus }}</p>
+                    } @else if (d.statut === 'en_preparation') {
+                      @if (d.magasinier_matricule === monMatricule()) {
+                        <p class="dp-qui moi"><ion-icon name="person-circle"></ion-icon>Vous préparez cet article</p>
+                      } @else {
+                        <p class="dp-qui"><ion-icon name="person-circle"></ion-icon>En préparation par <b class="mono">{{ d.magasinier_matricule ?? '—' }}</b>{{ d.magasinier_nom ? ' · ' + d.magasinier_nom : '' }}</p>
+                      }
                     } @else {
                       @if (!d.disponible || (d.quantite ?? 0) > d.disponible) {
                         <p class="dp-prop manque">{{ !d.disponible ? 'Pas en stock' : 'Stock insuffisant : ' + d.disponible + ' en stock' }}</p>
@@ -364,6 +377,14 @@ function lireFamilleDemandes(): string {
     .dp-case.heure b { color: #fff; }
     .dp-com { display: flex; gap: 6px; align-items: center; margin: 4px 0 0; font-size: 13.5px; color: var(--k-gris); }
     .dp-info { margin: 8px 0 0; font-size: 13.5px; font-weight: 800; color: #1a5bb5; }
+    .dp-qui { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13.5px; font-weight: 700; color: #1a5bb5; }
+    .dp-qui ion-icon { font-size: 18px; }
+    .dp-qui.moi { color: var(--k-marine); }
+    .dp-qui.fait { color: #0d5c33; }
+    .dp-qui.refuse { color: #b81818; }
+    .dp-article[data-statut='servie'], .dp-article[data-statut='refusee'] { opacity: 0.7; }
+    .dp-avance { margin-left: auto; margin-right: 8px; padding: 2px 9px; font-size: 12.5px; font-weight: 800; color: #1a5bb5; background: #e7f0fc; border-radius: 99px; white-space: nowrap; }
+    .dp-avance.complet { color: #0d5c33; background: var(--k-vert-clair); }
     .dp-prop { margin: 8px 0 0; padding: 8px 10px; font-size: 13.5px; color: #0d5c33; background: var(--k-vert-clair); border-radius: 10px; }
     .dp-prop.manque { color: #8a4b00; background: var(--k-orange-clair); }
     .dp-actions { display: flex; gap: 8px; margin-top: 10px; }
@@ -468,6 +489,7 @@ export class ExportPage implements OnInit {
   private auth = inject(AuthService);
   readonly navigation = inject(NavigationService);
   readonly estAdmin = computed(() => this.auth.session()?.utilisateur.role === 'admin');
+  readonly monMatricule = computed(() => this.auth.session()?.utilisateur.matricule ?? null);
   readonly destinations = DESTINATIONS;
 
   readonly chargement = signal(true);
@@ -490,6 +512,7 @@ export class ExportPage implements OnInit {
       groupe, lignes, destination: lignes[0].destination, urgente: lignes.some((l) => !!l.urgente),
       date_demande: lignes[0].date_demande, matricule: lignes[0].demandeur_matricule,
       statut: lignes.some((l) => l.statut === 'en_attente') ? 'en_attente' : 'en_preparation',
+      faits: lignes.filter((l) => l.statut === 'servie' || l.statut === 'refusee').length,
     }));
   });
   // demandes (pas articles) qui attendent encore : le total, toutes familles
@@ -557,7 +580,7 @@ export class ExportPage implements OnInit {
   });
 
   constructor() {
-    addIcons({ checkmark, closeOutline, qrCodeOutline, remove, add, arrowForward, alertCircle, cubeOutline, flagOutline, layersOutline, homeOutline, searchOutline, closeCircle, personOutline, timeOutline, chatbubbleOutline, playOutline, refreshOutline, flash });
+    addIcons({ checkmark, closeOutline, qrCodeOutline, remove, add, arrowForward, alertCircle, cubeOutline, flagOutline, layersOutline, homeOutline, searchOutline, closeCircle, personOutline, timeOutline, chatbubbleOutline, playOutline, refreshOutline, flash, checkmarkCircle, personCircle });
   }
 
   // Une sortie commencée est reprise (application fermée, téléphone éteint…)

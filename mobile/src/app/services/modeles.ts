@@ -44,7 +44,8 @@ export interface DemandeMateriel {
   date_prise: string | null;
   date_fin: string | null;
   demandeur_matricule: string | null;
-  magasinier_matricule: string | null; // qui a sorti (ou refusé) la demande
+  magasinier_matricule: string | null; // qui prépare, a sorti ou a refusé cet article (gestion par article, 2026-12-21)
+  magasinier_nom?: string | null;
   disponible?: number; // magasin : quantité de la référence en stock (moins les sorties en préparation)
   famille?: string | null; // magasin : bobine, cosse ou connecteur (null : référence inconnue)
 }

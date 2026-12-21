@@ -11,7 +11,8 @@
 //     GET  /miennes             ses demandes (les 30 dernières)
 //     POST /:id/annuler         une demande encore en attente
 //   Magasin (administrateur, chef de magasin, magasinier) :
-//     GET  /                    demandes en attente et en préparation, les plus anciennes d'abord (avec le disponible)
+//     GET  /                    demandes en attente et en préparation, les plus anciennes d'abord (avec le disponible) ;
+//                               une demande se gère par article : chacun a son matricule (qui le prépare, l'a sorti ou refusé)
 //     GET  /historique          demandes traitées des 7 derniers jours (web)
 //     GET  /nombre              demandes en attente : nombre et liste légère (badge, notifications web et mobile)
 //     POST /:id/refuser         { motif }
@@ -38,7 +39,8 @@ const SELECT = `SELECT d.id, COALESCE(d.groupe, CONCAT('d', d.id)) AS groupe, d.
          DATE_FORMAT(d.date_prise, '%Y-%m-%dT%H:%i:%s') AS date_prise,
          DATE_FORMAT(d.date_fin, '%Y-%m-%dT%H:%i:%s') AS date_fin,
          f.matricule AS demandeur_matricule,
-         m.matricule AS magasinier_matricule, d.preparation_id
+         m.matricule AS magasinier_matricule, d.preparation_id,
+         NULLIF(TRIM(CONCAT(COALESCE(m.prenom, ''), ' ', COALESCE(m.nom, ''))), '') AS magasinier_nom
   FROM demandes_materiel d
   LEFT JOIN utilisateurs f ON f.id = d.demandeur_id
   LEFT JOIN utilisateurs m ON m.id = d.magasinier_id`;
@@ -108,8 +110,9 @@ router.get('/references', filiste, async (req, res, next) => {
 const MAX_ARTICLES = 20;
 const NOMS_FAMILLE = { bobine: 'bobines', cosse: 'cosses', connecteur: 'connecteurs' };
 
-// Une demande = un seul produit (décision du 2026-12-16) : une bobine seule (une référence, la quantité voulue),
-// ou des cosses seulement, ou des connecteurs seulement. Famille : catalogue Articles, sinon le stock.
+// Une demande = un seul produit (décision du 2026-12-16) : des bobines seulement, ou des cosses seulement, ou des
+// connecteurs seulement. Depuis le 2026-12-21, une demande de bobines peut avoir plusieurs références (chaque article
+// se gère à part au magasin, un magasinier par article). Famille : catalogue Articles, sinon le stock.
 // Renvoie le message de refus, ou null.
 async function refusMelange(parRef) {
   const refs = [...parRef.keys()];
@@ -117,11 +120,9 @@ async function refusMelange(parRef) {
   const famille = await famillesDe(refs);
   const inconnue = refs.find((r) => !famille.has(r));
   if (inconnue) return `${inconnue} n'est pas dans les articles du magasin : envoyez-la seule, dans une demande à part.`;
-  const bobine = refs.find((r) => famille.get(r) === 'bobine');
-  if (bobine) return `Une demande de bobine contient une seule référence (${bobine}) : envoyez les autres articles dans une autre demande.`;
   const familles = [...new Set(refs.map((r) => famille.get(r)))];
   if (familles.length > 1) {
-    return `Ne mélangez pas ${familles.map((f) => NOMS_FAMILLE[f] ?? f).join(' et ')} : une demande contient des cosses seulement, ou des connecteurs seulement.`;
+    return `Ne mélangez pas ${familles.map((f) => NOMS_FAMILLE[f] ?? f).join(' et ')} : une demande contient des bobines seulement, ou des cosses seulement, ou des connecteurs seulement.`;
   }
   return null;
 }
@@ -220,12 +221,18 @@ router.post('/:id/annuler', filiste, async (req, res, next) => {
 
 // ---------- Magasin ----------
 
-// GET / : demandes à servir (en attente, puis en préparation), avec les colis proposés
+// GET / : demandes à servir (en attente, puis en préparation), avec les colis proposés.
+// Gestion par article (2026-12-21) : plusieurs magasiniers se partagent une demande, chacun prépare un article avec son
+// matricule. Tant qu'un article de la demande reste à faire, ses articles déjà sortis ou refusés sont renvoyés aussi
+// (avec le matricule de qui l'a fait) : chacun voit où en est la demande.
 router.get('/', magasin, async (req, res, next) => {
   try {
     await synchroniser();
     const [lignes] = await db.query(
-      `${SELECT} WHERE d.statut IN ('en_attente', 'en_preparation') ORDER BY ${ORDRE_A_SERVIR}`
+      `${SELECT} WHERE d.statut IN ('en_attente', 'en_preparation')
+         OR (d.statut IN ('servie', 'refusee') AND d.groupe IN (
+           SELECT g FROM (SELECT DISTINCT groupe AS g FROM demandes_materiel WHERE groupe IS NOT NULL AND statut IN ('en_attente', 'en_preparation')) AS ouvertes))
+       ORDER BY ${ORDRE_A_SERVIR}`
     );
     const stock = await disponibleParReference();
     // famille de chaque article : le magasinier ne voit que son produit (bobines, cosses ou connecteurs)

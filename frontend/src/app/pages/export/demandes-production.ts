@@ -19,8 +19,10 @@ interface DemandeMateriel {
   colis: number | null;
   date_demande: string;
   date_fin: string | null;
+  date_prise?: string | null;
   demandeur_matricule: string | null;
-  magasinier_matricule: string | null; // qui a sorti (ou refusé)
+  magasinier_matricule: string | null; // qui prépare, a sorti ou a refusé cet article (gestion par article, 2026-12-21)
+  magasinier_nom?: string | null;
 }
 
 const LIBELLES: Record<StatutDemande, string> = {
@@ -58,7 +60,7 @@ const LIBELLES: Record<StatutDemande, string> = {
           <thead>
             <tr>
               <th>Date</th><th>Heure</th><th>Matricule</th><th>Référence</th><th class="droite">Quantité</th>
-              <th>Destination</th><th>Sortie par</th><th>État</th>
+              <th>Destination</th><th>Magasinier</th><th>État</th>
               @if (estAdministrateur()) {
                 <th></th>
               }
@@ -75,7 +77,7 @@ const LIBELLES: Record<StatutDemande, string> = {
                   <td [attr.rowspan]="g.lignes.length">
                     <span class="case mono">{{ d.demandeur_matricule ?? '—' }}</span>
                     @if (g.urgente) { <span class="badge-urgent">URGENT</span> }
-                    @if (g.lignes.length > 1) { <small class="nb-articles">{{ g.lignes.length }} articles</small> }
+                    @if (g.lignes.length > 1) { <small class="nb-articles">{{ g.lignes.length }} articles · {{ faits(g.lignes) }} faits</small> }
                   </td>
                 }
                 <td class="mono ref">{{ d.reference }}</td>
@@ -83,11 +85,16 @@ const LIBELLES: Record<StatutDemande, string> = {
                 @if (premier) {
                   <td [attr.rowspan]="g.lignes.length"><span class="dest">{{ d.destination }}</span></td>
                 }
-                <!-- vide jusqu'à la sortie ; ensuite le matricule du magasinier qui a sorti le produit -->
+                <!-- gestion par article (2026-12-21) : le matricule de qui prépare, a sorti ou a refusé cet article -->
                 <td class="resultat">
-                  @if (d.statut === 'servie') {
-                    <span class="case mono">{{ d.magasinier_matricule ?? '—' }}</span>
-                    @if (d.date_fin) { <small class="quand">{{ d.date_fin | date: 'dd/MM/yyyy HH:mm' }}</small> }
+                  @if (d.magasinier_matricule && d.statut !== 'en_attente' && d.statut !== 'annulee') {
+                    <span class="case mono">{{ d.magasinier_matricule }}</span>
+                    @if (d.magasinier_nom) { <small class="nom">{{ d.magasinier_nom }}</small> }
+                  }
+                  @if (d.statut === 'servie' && d.date_fin) {
+                    <small class="quand">{{ d.date_fin | date: 'dd/MM/yyyy HH:mm' }}</small>
+                  } @else if (d.statut === 'en_preparation' && d.date_prise) {
+                    <small class="quand">depuis {{ d.date_prise | date: 'HH:mm' }}</small>
                   } @else if (d.statut === 'refusee') {
                     <span class="manque">Refusée : {{ d.motif_refus }}</span>
                   }
@@ -139,6 +146,8 @@ const LIBELLES: Record<StatutDemande, string> = {
     .droite { text-align: right; }
     .dest { display: inline-block; padding: 3px 10px; font-size: 12px; font-weight: 800; color: #fff; background: #1a3b8c; border-radius: 99px; }
     .quand { margin-left: 8px; color: var(--gris); }
+    .nom { margin-left: 6px; font-weight: 700; color: var(--nuit); }
+    .resultat .manque { margin-left: 8px; }
     .resultat { color: var(--nuit); white-space: nowrap; }
     .manque { color: #a34b00; font-weight: 700; }
     .statut { display: inline-block; padding: 3px 10px; font-size: 12px; font-weight: 800; border-radius: 99px; white-space: nowrap; }
@@ -170,6 +179,10 @@ export class DemandesProduction implements OnInit, OnDestroy {
     return [...map.entries()].map(([groupe, l]) => ({ groupe, urgente: l.some((x) => !!x.urgente), lignes: l }));
   }
   readonly groupes = computed(() => this.grouper(this.lignes()));
+  // articles déjà sortis ou refusés d'une demande (plusieurs magasiniers se la partagent)
+  faits(lignes: DemandeMateriel[]): number {
+    return lignes.filter((l) => l.statut === 'servie' || l.statut === 'refusee').length;
+  }
   readonly nbAServir = computed(() => this.grouper(this.aServir()).length);
   readonly lignes = computed(() => (this.onglet() === 'a_servir' ? this.aServir() : this.traitees()));
   private minuterie: ReturnType<typeof setInterval> | undefined;

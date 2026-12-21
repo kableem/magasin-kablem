@@ -187,7 +187,8 @@ const lireDestination = (): Destination | null => {
                   <span class="a-etat">{{ libelles[d.statut] }}</span>
                   @switch (d.statut) {
                     @case ('servie') { <small class="a-info">Sortie par {{ d.magasinier_matricule ?? '—' }}{{ d.date_fin ? ' le ' + (d.date_fin | date: 'dd/MM à HH:mm') : '' }}</small> }
-                    @case ('refusee') { <small class="a-info motif">Refusée : {{ d.motif_refus }}</small> }
+                    @case ('en_preparation') { <small class="a-info">Préparée par {{ d.magasinier_matricule ?? '—' }}</small> }
+                    @case ('refusee') { <small class="a-info motif">Refusée{{ d.magasinier_matricule ? ' par ' + d.magasinier_matricule : '' }} : {{ d.motif_refus }}</small> }
                   }
                 </li>
               }
@@ -428,7 +429,8 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
   }
 
   // « Ajouter à la demande » : l'article (référence et quantité) entre dans le panier ; la même référence s'additionne.
-  // Une demande = un seul produit : une bobine seule, ou des cosses seulement, ou des connecteurs seulement.
+  // Une demande = un seul produit : des bobines seulement (plusieurs références permises depuis le 2026-12-21), ou des
+  // cosses seulement, ou des connecteurs seulement. Chaque article se gère à part au magasin (un magasinier par article).
   ajouter(): boolean {
     const reference = this.reference.trim().toUpperCase().replace(/\s+/g, ' ');
     if (reference.length < 2) return false;
@@ -458,13 +460,11 @@ export class DemandePage implements ViewWillEnter, ViewWillLeave, OnDestroy {
   private refusMelange(reference: string, famille: string | undefined): string {
     const autres = this.panier().filter((a) => a.reference !== reference);
     if (!autres.length) return '';
-    const bobine = famille === 'bobine' ? reference : autres.find((a) => a.famille === 'bobine')?.reference;
-    if (bobine) return `Une demande de bobine contient une seule référence (${bobine}) : envoyez d'abord cette demande, puis faites-en une autre.`;
     if (!famille) return `${reference} n'est pas dans les articles du magasin : envoyez-la seule, dans une demande à part.`;
     const inconnue = autres.find((a) => !a.famille);
     if (inconnue) return `${inconnue.reference} n'est pas dans les articles du magasin : envoyez-la seule, dans une demande à part.`;
     const autre = autres.find((a) => a.famille && a.famille !== famille);
-    if (autre) return `Ne mélangez pas ${this.pluriels[autre.famille!]} et ${this.pluriels[famille]} : une demande contient des cosses seulement, ou des connecteurs seulement.`;
+    if (autre) return `Ne mélangez pas ${this.pluriels[autre.famille!]} et ${this.pluriels[famille]} : une demande contient des bobines seulement, ou des cosses seulement, ou des connecteurs seulement.`;
     return '';
   }
 
