@@ -13,7 +13,8 @@ interface EtatOracle {
   references?: number;
   message?: string;
   en_cours: boolean;
-  actualisation: { le: string; ok: boolean; par?: string; message: string } | null;
+  partage?: boolean; // fichier sur un partage réseau tenu à jour par l'informatique : le bouton le relit seulement
+  actualisation: { le: string; ok: boolean; mode?: string; par?: string; message: string } | null;
 }
 
 interface Cumul {
@@ -70,16 +71,20 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
             }
             @if (e.actualisation; as a) {
               <small [class.ko]="!a.ok">
-                Dernière actualisation depuis Oracle le {{ a.le | date: 'dd/MM à HH:mm' }}{{ a.par ? ' par ' + a.par : '' }} :
-                {{ a.ok ? 'réussie' : a.message }}
+                @if (a.mode === 'relire') {
+                  Fichier relu le {{ a.le | date: 'dd/MM à HH:mm' }}{{ a.par ? ' par ' + a.par : '' }}{{ a.ok ? '' : ' : ' + a.message }}
+                } @else {
+                  Dernière actualisation depuis Oracle le {{ a.le | date: 'dd/MM à HH:mm' }}{{ a.par ? ' par ' + a.par : '' }} :
+                  {{ a.ok ? 'réussie' : a.message }}
+                }
               </small>
             }
           }
         </div>
         <div class="boutons">
-          <button type="button" class="btn btn-secondaire" [disabled]="actualisation()" (click)="actualiser()" title="Le serveur demande les chiffres à Oracle (il doit être sur le réseau de l'entreprise)">
+          <button type="button" class="btn btn-secondaire" [disabled]="actualisation()" (click)="actualiser()" [title]="etat()?.partage ? AIDE_RELIRE : AIDE_ORACLE">
             <svg viewBox="0 0 24 24" [class.tourne]="actualisation()"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></svg>
-            {{ actualisation() ? 'Actualisation… (environ 30 s)' : 'Actualiser depuis Oracle' }}
+            {{ actualisation() ? (etat()?.partage ? 'Lecture…' : 'Actualisation… (environ 30 s)') : 'Actualiser depuis Oracle' }}
           </button>
         </div>
       </div>
@@ -167,6 +172,8 @@ export class SituationReference implements OnInit {
   private http = inject(HttpClient);
   private toast = inject(ToastService);
   readonly etat = signal<EtatOracle | null>(null);
+  readonly AIDE_RELIRE = "Relit le fichier Oracle tenu à jour par l'informatique";
+  readonly AIDE_ORACLE = "Le serveur demande les chiffres à Oracle (il doit être sur le réseau de l'entreprise)";
   readonly actualisation = signal(false);
   readonly situation = signal<Situation | null>(null);
   readonly suggestions = signal<string[]>([]);

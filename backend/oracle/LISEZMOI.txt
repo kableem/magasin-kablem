@@ -22,3 +22,9 @@ Hors du réseau, le bouton dit « Oracle ne répond pas (ORA-12170) » et ne tou
 PC du réseau et le remplacer ici à la main. L'application ne permet pas d'envoyer ou de remplacer ce fichier :
 seul l'administrateur du serveur y accède (décision du 2026-12-22).
 Le journal de la dernière actualisation est dans actualisation-oracle.json (même dossier).
+
+Fichier sur un partage réseau (2026-12-22) : l'informatique tient à jour « \\192.168.20.25\Production\02Wip P1 .xlsx ».
+Dans backend/.env du serveur : ORACLE_WIP_P1=\\192.168.20.25\Production\02Wip P1 .xlsx (puis redémarrer).
+Le bouton « Actualiser depuis Oracle » relit alors ce fichier, sans Excel et sans jamais écrire dessus ; le journal
+reste dans ce dossier. Si la page dit « introuvable » : le compte qui fait tourner le serveur (SYSTEM = compte
+ordinateur NOM-DU-SERVEUR$ sur le réseau) doit avoir le droit de lecture sur le partage et le dossier.

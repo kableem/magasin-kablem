@@ -78,6 +78,10 @@ async function situationWip() {
   const chemin = cheminFichier();
   if (!chemin || !fs.existsSync(chemin)) {
     cache = null;
+    // fichier sur un partage réseau introuvable : souvent les droits du compte qui fait tourner le serveur (SYSTEM)
+    if (chemin && estPartage(chemin)) {
+      return { disponible: false, message: `Fichier Oracle du WIP P1 introuvable : ${chemin} (chemin, réseau, ou droits de lecture du compte du serveur sur le partage).` };
+    }
     return { disponible: false, message: 'Fichier Oracle du WIP P1 absent du serveur (dossier backend/oracle).' };
   }
   const st = fs.statSync(chemin);
@@ -127,7 +131,14 @@ async function referencesWip(texte, max = 10) {
 const { spawn } = require('child_process');
 const os = require('os');
 const SCRIPT = path.join(__dirname, 'actualiser-oracle.ps1');
-const JOURNAL = () => path.join(path.dirname(cible()), 'actualisation-oracle.json');
+// Fichier sur un partage réseau (\\serveur\partage\…), tenu à jour par l'informatique : l'application le lit seulement.
+// ORACLE_ACTUALISER=relire dans backend/.env donne le même comportement pour un fichier local.
+const estReseau = (chemin) => /^(\\\\|\/\/)/.test(String(chemin ?? ''));
+function estPartage(chemin) {
+  return estReseau(chemin) || String(process.env.ORACLE_ACTUALISER ?? '').trim().toLowerCase() === 'relire';
+}
+// journal de la dernière actualisation : à côté du fichier, sauf sur le réseau (jamais rien écrit dessus) : backend/oracle
+const JOURNAL = () => path.join(estReseau(cible()) ? DOSSIER : path.dirname(cible()), 'actualisation-oracle.json');
 const DUREE_MAX_MS = 4 * 60 * 1000;
 let enCours = null; // promesse de l'actualisation en cours (une seule à la fois)
 
@@ -150,7 +161,8 @@ function ecrireJournal(j) {
 async function etatOracle() {
   const s = await situationWip();
   const { quantites, ...infos } = s;
-  return { ...infos, actualisation: lireJournal(), en_cours: !!enCours };
+  // partage : fichier tenu à jour par l'informatique, le bouton ne fait que le relire
+  return { ...infos, partage: estPartage(cible()), actualisation: lireJournal(), en_cours: !!enCours };
 }
 
 // Lance le script PowerShell ; renvoie { ok, code, message } (remplaçable dans les tests)
@@ -200,7 +212,14 @@ async function poser(temporaire, cible) {
     throw Object.assign(new Error('Fichier refusé : aucune ligne 02_WIP_P1 dedans.'), { status: 400 });
   }
   try {
-    fs.renameSync(temporaire, cible);
+    try {
+      fs.renameSync(temporaire, cible);
+    } catch (err) {
+      if (err.code !== 'EXDEV') throw err;
+      // autre disque : copie puis suppression du temporaire
+      fs.copyFileSync(temporaire, cible);
+      fs.rmSync(temporaire, { force: true });
+    }
   } catch (err) {
     fs.rmSync(temporaire, { force: true });
     throw Object.assign(new Error(err.code === 'EBUSY' || err.code === 'EPERM'
@@ -218,6 +237,16 @@ async function actualiserDepuisOracle(utilisateur) {
   enCours = (async () => {
     const fichier = cheminFichier();
     const quand = new Date().toISOString();
+    if (fichier && estPartage(fichier)) {
+      // Fichier tenu à jour par l'informatique : on le relit tel quel, sans Excel et sans rien écrire dessus.
+      cache = null;
+      const s = await situationWip();
+      if (!s.disponible || s.erreur) {
+        return ecrireJournal({ le: quand, ok: false, mode: 'relire', par: utilisateur, message: s.erreur ? `Fichier illisible : ${s.erreur}` : s.message });
+      }
+      const date = new Date(s.modifie_le).toLocaleString('fr-FR', { timeZone: 'Africa/Tunis' });
+      return ecrireJournal({ le: quand, ok: true, mode: 'relire', par: utilisateur, lignes: cache?.lignes, message: `Fichier relu : données du ${date} · ${s.references} références.` });
+    }
     if (!fichier || !fs.existsSync(fichier)) {
       return ecrireJournal({ le: quand, ok: false, mode: 'oracle', par: utilisateur, message: 'Pas de fichier Oracle sur le serveur (dossier backend/oracle) : il contient la requête vers Oracle.' });
     }
