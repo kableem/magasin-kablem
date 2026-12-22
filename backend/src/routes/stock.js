@@ -1,5 +1,6 @@
 const express = require('express');
-const { nomEmplacement, codeDuNumero } = require('../plan');
+const { nomEmplacement, codeDuNumero, estPlaceWip } = require('../plan');
+const Oracle = require('../oracle-wip');
 const { avecPieces } = require('../pieces');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
@@ -118,6 +119,79 @@ function regrouper(lignes) {
   }
   return [...groupes.values()];
 }
+
+// Situation d'une référence (2026-12-22), comme la « Situazione contabile » de l'ancien logiciel du magasin :
+//   02_MP     : le magasin, d'après l'application (tous les produits en stock hors places WIP P1), en pièces / mètres
+//               (pièces lues sur les tickets) et en nombre de produits
+//   02_WIP_P1 : d'après le fichier Excel Oracle posé sur le serveur (relu dès qu'il change, src/oracle-wip.js)
+// GET /api/stock/situation?reference=      GET /api/stock/situation/references?q=  (aide à la saisie)
+router.get('/situation/references', async (req, res, next) => {
+  try {
+    const q = Oracle.normaliser(req.query.q);
+    if (q.length < 2) return res.json([]);
+    const [enStock] = await db.query(
+      `SELECT DISTINCT UPPER(r.reference) AS r FROM placements p JOIN receptions r ON r.id = p.reception_id
+       WHERE p.quantite > 0 AND r.reference LIKE ? LIMIT 20`,
+      [`%${q}%`]
+    );
+    const refs = [...new Set([...enStock.map((x) => x.r), ...(await Oracle.referencesWip(q, 20))])]
+      .sort((a, b) => Number(b.startsWith(q)) - Number(a.startsWith(q)) || a.localeCompare(b, 'fr', { numeric: true }));
+    res.json(refs.slice(0, 10));
+  } catch (err) { next(err); }
+});
+
+// Fichier Oracle du WIP P1 : état (fichier, date, dernière actualisation) et « Actualiser depuis Oracle » (tout le
+// magasin : rien n'est touché si Oracle ne répond pas). Le fichier lui-même n'est posé sur le serveur que par
+// l'administrateur du serveur (dossier backend/oracle), jamais depuis l'application.
+//   GET /api/stock/situation/oracle    POST /api/stock/situation/actualiser
+const qui = (req) => req.utilisateur?.matricule ?? String(req.utilisateur?.id ?? '');
+router.get('/situation/oracle', async (req, res, next) => {
+  try {
+    res.json(await Oracle.etatOracle());
+  } catch (err) { next(err); }
+});
+router.post('/situation/actualiser', async (req, res, next) => {
+  try {
+    const r = await Oracle.actualiserDepuisOracle(qui(req));
+    res.status(r.ok ? 200 : 503).json({ ...r, etat: await Oracle.etatOracle() });
+  } catch (err) { next(err); }
+});
+
+router.get('/situation', async (req, res, next) => {
+  try {
+    const reference = Oracle.normaliser(req.query.reference);
+    if (!reference) return res.status(400).json({ message: 'Indiquez la référence.' });
+    const lignes = (await lignesEnStock()).filter((l) => Number(l.quantite) > 0 && Oracle.normaliser(l.reference) === reference);
+    const avec = await avecPieces(db, lignes);
+    const cumul = (liste) => {
+      const connues = liste.filter((l) => l.pieces !== null);
+      return {
+        produits: liste.reduce((t, l) => t + Number(l.quantite), 0),
+        pieces: connues.length ? connues.reduce((t, l) => t + Number(l.pieces), 0) : null,
+        approx: liste.some((l) => l.pieces_approx),
+        // produits sans quantité lue (entrés sans ticket) : pas comptés dans les pièces
+        sans_pieces: liste.filter((l) => l.pieces === null).reduce((t, l) => t + Number(l.quantite), 0),
+        emplacements: new Set(liste.map((l) => l.emplacement).filter(Boolean)).size,
+      };
+    };
+    const [[article]] = await db.query('SELECT famille FROM articles_mp WHERE reference = ?', [reference]);
+    const wip = await Oracle.quantiteWip(reference);
+    res.json({
+      reference,
+      famille: article?.famille ?? lignes[0]?.type ?? null,
+      mp: cumul(avec.filter((l) => !estPlaceWip(l.emplacement))),
+      // bobines rangées sur les places WIP P1 dans l'application (pour information)
+      wip_application: cumul(avec.filter((l) => estPlaceWip(l.emplacement))),
+      wip_p1: {
+        quantite: wip.quantite,
+        disponible: wip.disponible,
+        fichier: wip.fichier ?? null,
+        modifie_le: wip.modifie_le ?? null,
+        message: wip.message ?? wip.erreur ?? null,
+      },
+    });
+  } catch (err) { next(err); }
+});
 
 // GET /api/stock
 // Tri : référence, puis ordre FIFO (plus petit lot, puis réception la plus ancienne).

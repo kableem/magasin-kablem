@@ -20,6 +20,7 @@ import {
 } from '../../services/reception';
 import { ToastService } from '../../services/toast';
 import { ImportStock } from './import-stock';
+import { SituationReference } from './situation-reference';
 import { HttpClient } from '@angular/common/http';
 import { AuthService, peutGererMagasin } from '../../services/auth';
 import {
@@ -44,7 +45,7 @@ const typeAttendu = (l: { type: string; palette_cosses_id?: number | null }) =>
 
 @Component({
   selector: 'app-stock',
-  imports: [FormsModule, DatePipe, RouterLink, ImportStock],
+  imports: [FormsModule, DatePipe, RouterLink, ImportStock, SituationReference],
   templateUrl: './stock.html',
   styleUrl: './stock.css',
 })

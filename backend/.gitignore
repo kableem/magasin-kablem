@@ -5,3 +5,7 @@ scripts/ecart-sauvegarde.json
 
 # Sauvegardes de la base faites par les scripts (données réelles : jamais publiées)
 scripts/sauvegardes/
+
+# Fichiers Excel liés à Oracle (WIP P1…) posés sur le serveur : données de l'entreprise, jamais publiées
+oracle/*
+!oracle/LISEZMOI.txt
