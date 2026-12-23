@@ -54,8 +54,9 @@ const NUMEROTATION: Record<string, Record<number, string[]>> = {
   // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
   'G-2': { 0: suite(910, 926) },
   'G-1': { 0: suite(1011, 995) },
-  // bloc H (pas encore géré par l'application) : niveau 0 numéroté 1080 → 1102, du mur du fond au bout ouvert (2026-12-12)
-  'H-1': { 0: suite(1080, 1102) },
+  // bloc H, du mur du fond au bout ouvert : niveau 0 1080 → 1102 (2026-12-12) ;
+  // niveau 1 1103 → 1125, niveau 2 1126 → 1148, niveau 4 1172 → 1194 (2026-12-23 ; niveau 3 1149 → 1171 retiré)
+  'H-1': { 0: suite(1080, 1102), 1: suite(1103, 1125), 2: suite(1126, 1148), 4: suite(1172, 1194) }, // 1149 à 1171 : niveau 3 retiré
 };
 
 const NUMERO_DU_CODE = new Map<string, string>();

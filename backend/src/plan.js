@@ -20,7 +20,8 @@ const BLOCS = {
   // bloc F : pas de niveau 2 non plus (0774 à 0790 et 0859 à 0875 retirées le 2026-12-09) : 4 niveaux
   F: { nbFacades: 2, emplacements: 17, niveauxCosses: [1, 2], niveauxAbsents: [2] },
   G: { nbFacades: 2, emplacements: 17, niveauxCosses: [1, 2] }, // 17 places par façade, comme F (2026-12-09)
-  H: { nbFacades: 1, emplacements: 23, niveauxCosses: [1, 2] }, // 23 places (étiquettes 1080 à 1102 au niveau 0, 2026-12-12)
+  // bloc H : 23 places (étiquettes 1080 à 1102 au niveau 0, 2026-12-12) ; pas de niveau 3 (1149 à 1171 retirées le 2026-12-23)
+  H: { nbFacades: 1, emplacements: 23, niveauxCosses: [1, 2], niveauxAbsents: [3] },
 };
 const NIVEAUX = [0, 1, 2, 3, 4];
 // Niveaux d'un bloc : 0 à 4, ou 0 à 5 pour le bloc E (un niveau de plus) ; sans le niveau 2 pour le bloc A
@@ -51,12 +52,14 @@ function lireCode(code) {
   return { code, bloc, niveau, numero, facade, position, allee: ALLEE[`${bloc}${facade}`] };
 }
 
-// Niveau 0 (bobines) : seuls les blocs A à D reçoivent les bobines des imports. Le niveau 0 des blocs E, F et G
-// = bobines WIP P1 (retours entamés de la production) : entrées par l'inventaire, elles sortent toujours en premier
-// (export, demandes de la production). Le bloc H n'est pas utilisé par l'application pour le moment.
-const BLOCS_BOBINES = ['A', 'B', 'C', 'D'];
+// Niveau 0 (bobines) : les blocs A à D et H reçoivent les bobines des imports (02_MP). Le niveau 0 des blocs E, F et G
+// = bobines WIP P1 (retours entamés de la production) : elles sortent toujours en premier (export, demandes de la production).
+// Bloc H (utilisé depuis le 2026-12-23) : niveau 0 = bobines ; niveaux 1, 2 et 4 = places « mixtes » : cosses séparées,
+// palettes de cartons de cosses ou connecteurs (une palette par place, comme ailleurs), rangement automatique en dernier.
+const BLOCS_BOBINES = ['A', 'B', 'C', 'D', 'H'];
 const BLOCS_WIP = ['E', 'F', 'G'];
-const BLOCS_NON_UTILISES = ['H'];
+const BLOCS_MIXTES = ['H'];
+const FAMILLES_MIXTES = ['cosse', 'carton_cosse', 'connecteur'];
 // Niveau 1 des blocs A, B et F : réservé aux palettes de cartons de cosses (décision du 2026-12-09)
 const BLOCS_CARTONS_COSSES = ['A', 'B', 'F'];
 // Emplacements où l'on ne pose rien (code → raison)
@@ -67,12 +70,13 @@ const EMPLACEMENTS_BLOQUES = new Map([
 
 // Type de produit rangé à cet emplacement : bobine, cosse (cosses séparées) ou connecteur ; 'bobine_wip' (bobines WIP P1,
 // niveau 0 des blocs E à G) ; 'carton_cosse' (palettes de cartons de cosses, niveau 1 des blocs A, B et F) ;
-// 'bloque' (on n'y pose rien, dont tout le bloc H) ; null : code inconnu
+// 'mixte' (niveaux 1 et plus du bloc H : cosses, cartons de cosses ou connecteurs) ; 'bloque' (on n'y pose rien) ; null : code inconnu
 function typeEmplacement(code) {
   const e = lireCode(code);
   if (!e) return null;
   if (EMPLACEMENTS_BLOQUES.has(code)) return 'bloque';
   if (e.niveau === 0) return BLOCS_BOBINES.includes(e.bloc) ? 'bobine' : 'bobine_wip';
+  if (BLOCS_MIXTES.includes(e.bloc)) return 'mixte';
   if (e.niveau === 1 && BLOCS_CARTONS_COSSES.includes(e.bloc)) return 'carton_cosse';
   return BLOCS[e.bloc].niveauxCosses.includes(e.niveau) ? 'cosse' : 'connecteur';
 }
@@ -81,9 +85,11 @@ function typeEmplacement(code) {
 const TOUS = Object.entries(BLOCS).flatMap(([bloc, { nbFacades, emplacements }]) =>
   niveauxDe(bloc).flatMap((niveau) => Array.from({ length: nbFacades * emplacements }, (_, n) => codeEmplacement(bloc, niveau, n)))
 );
-// Bloc H : pas utilisé pour le moment (ni rangement, ni scan)
-for (const code of TOUS) {
-  if (BLOCS_NON_UTILISES.includes(code[0])) EMPLACEMENTS_BLOQUES.set(code, "bloc H : pas encore utilisé par l'application");
+// L'emplacement reçoit-il cette famille (bobine, bobine_wip, cosse, carton_cosse, connecteur) ? Places mixtes du bloc H :
+// cosses, cartons de cosses et connecteurs
+function accepteFamille(code, famille) {
+  const type = typeEmplacement(code);
+  return type === famille || (type === 'mixte' && FAMILLES_MIXTES.includes(famille));
 }
 // Place de bobines WIP P1 (niveau 0 des blocs E à G)
 const estPlaceWip = (code) => typeEmplacement(code) === 'bobine_wip';
@@ -134,8 +140,9 @@ const NUMEROTATION = {
   // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
   'G-2': { 0: suite(910, 926) },
   'G-1': { 0: suite(1011, 995) },
-  // bloc H (pas encore géré par l'application) : niveau 0 numéroté 1080 → 1102, du mur du fond au bout ouvert (2026-12-12)
-  'H-1': { 0: suite(1080, 1102) },
+  // bloc H, du mur du fond au bout ouvert : niveau 0 1080 → 1102 (2026-12-12) ;
+  // niveau 1 1103 → 1125, niveau 2 1126 → 1148, niveau 4 1172 → 1194 (2026-12-23 ; niveau 3 1149 → 1171 retiré)
+  'H-1': { 0: suite(1080, 1102), 1: suite(1103, 1125), 2: suite(1126, 1148), 4: suite(1172, 1194) }, // 1149 à 1171 : niveau 3 retiré
 };
 
 // Code → numéro du magasin (ex. A110 → 0012), et l'inverse
@@ -165,7 +172,7 @@ function nomEmplacement(code) {
 const avecNumeros = (texte) => String(texte ?? '').replace(/\b[A-H][0-5]\d{2}\b/g, (c) => nomEmplacement(c));
 
 module.exports = {
-  BLOCS, NIVEAUX, niveauxDe, ALLEE, TOUS, codeEmplacement, lireCode, typeEmplacement, BLOCS_BOBINES, BLOCS_WIP, BLOCS_NON_UTILISES, BLOCS_CARTONS_COSSES,
+  BLOCS, NIVEAUX, niveauxDe, ALLEE, TOUS, codeEmplacement, lireCode, typeEmplacement, BLOCS_BOBINES, BLOCS_WIP, BLOCS_MIXTES, FAMILLES_MIXTES, BLOCS_CARTONS_COSSES, accepteFamille,
   EMPLACEMENTS_BLOQUES, estPlaceWip,
   NUMERO_DU_CODE, codeDuNumero, nomEmplacement, avecNumeros,
 };

@@ -46,7 +46,7 @@ const aujourdhui = () => {
           <h2>Fichier des sorties de {{ famille() === 'cosse' ? 'cosses' : 'bobines' }}</h2>
           <p>{{ famille() === 'cosse'
             ? 'Une ligne par colis de cosses sorti. QTE = pièces de son ticket ; stockage toujours MP.'
-            : 'Une ligne par bobine sortie. WIP P1 : QTE = niveau de la bobine. MP (bobine neuve des blocs A à D) : QTE = pièces.' }}</p>
+            : 'Une ligne par bobine sortie. WIP P1 : QTE = niveau de la bobine. MP (bobine neuve des blocs A à D et H) : QTE = pièces.' }}</p>
         </div>
         <div class="outils">
           <div class="choix" role="tablist" aria-label="Famille">

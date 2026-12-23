@@ -138,48 +138,6 @@ async function pdfEtiquettesCartons(cartons, sortie, { separateurs = false } = {
   doc.end();
 }
 
-// Nouveau ticket vert d'une bobine comptée à l'inventaire (migration 055) : la référence et la quantité viennent du
-// ticket blanc du fournisseur. Même format que les étiquettes de cartons (115 × 75 mm). Le QR garde le format du
-// ticket vert : « référence;quantité;colis;lot;suffixe ».
-async function pdfTicketVert(t, sortie) {
-  const L = 115 * MM;
-  const H = 75 * MM;
-  const doc = new PDFDocument({ size: [L, H], margin: 0, info: { Title: `Ticket ${t.reference}`, Author: 'Kab-lem Tunisia' } });
-  doc._root.data.ViewerPreferences = doc.ref({ PrintScaling: 'None' });
-  doc.pipe(sortie);
-  const m = 4 * MM;
-  const cote = 32 * MM;
-  const png = await QRCode.toBuffer(t.qr, { errorCorrectionLevel: 'M', margin: 1, scale: 10 });
-  doc.image(png, m, m, { width: cote, height: cote });
-  doc.fillColor('#111111').font('Helvetica').fontSize(6).text(t.qr, m, m + cote + 1.5 * MM, { width: cote, align: 'center' });
-  if (t.corrections?.length) {
-    doc.font('Helvetica-Bold').fontSize(6.5).text('Corrigé d\'après le ticket blanc :', m, m + cote + 8 * MM, { width: cote });
-    doc.font('Helvetica').fontSize(6.5);
-    for (const c of t.corrections) doc.text(c, { width: cote });
-  }
-  const x = m + cote + 4 * MM;
-  const l = L - x - m;
-  let y = m;
-  doc.font('Helvetica-Bold').fontSize(12).fillColor('#111111').text('TICKET BOBINE', x, y, { width: l, lineBreak: false });
-  y += 6.5 * MM;
-  const ligne = (titre, valeur, taille = 13) => {
-    doc.font('Helvetica').fontSize(7).fillColor('#444444').text(titre, x, y, { width: l });
-    y += 3 * MM;
-    doc.font('Helvetica-Bold');
-    while (taille > 8 && doc.fontSize(taille).widthOfString(String(valeur)) > l) taille -= 0.5;
-    doc.fontSize(taille).fillColor('#111111').text(String(valeur), x, y, { width: l });
-    y += taille + 4;
-  };
-  ligne('Codice Articolo', t.reference, 16);
-  ligne('Lotto', t.lot, 11);
-  ligne('Quantità', String(t.quantite).replace(/\B(?=(\d{3})+(?!\d))/g, ' '), 13);
-  ligne('Colli', t.colis, 11);
-  ligne('Imprimé le', t.date, 9);
-  doc.font('Helvetica').fontSize(6.5).fillColor('#444444')
-    .text(`Inventaire · emplacement ${t.emplacement}`, x, H - m - 3 * MM, { width: l });
-  doc.end();
-}
-
 // Tickets de la correction des tickets (migration 060) : copie du ticket vert « ACCETTATO » de l'entreprise
 // (décision du directeur, 2026-12-18 : l'auditeur ne doit voir aucune différence).
 // Positions et tailles mesurées le 2026-12-18 sur une photo du vrai ticket (F0488 du 04/11/2026) collé à côté d'un de
@@ -290,4 +248,4 @@ async function pdfTicketsCorriges(tickets, sortie) {
   doc.end();
 }
 
-module.exports = { pdfEtiquettesTampon, pdfEtiquettesCartons, pdfTicketVert, pdfTicketsCorriges };
+module.exports = { pdfEtiquettesTampon, pdfEtiquettesCartons, pdfTicketsCorriges };

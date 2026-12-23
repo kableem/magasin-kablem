@@ -13,8 +13,7 @@ import { AuthService } from './services/auth';
 import { TableauDeBordPage } from './pages/tableau-de-bord/tableau-de-bord';
 import { Journal } from './pages/journal/journal';
 import { Identification } from './pages/identification/identification';
-import { Inventaire } from './pages/inventaire/inventaire';
-import { adminGuard, authGuard, correctionTicketsGuard, gestionnaireGuard, inventaireGuard, inviteGuard, pageAccueil } from './guards/auth-guard';
+import { adminGuard, authGuard, correctionTicketsGuard, gestionnaireGuard, inviteGuard, pageAccueil } from './guards/auth-guard';
 
 export const routes: Routes = [
   { path: '', redirectTo: () => pageAccueil(inject(AuthService)).slice(1), pathMatch: 'full' },
@@ -40,8 +39,6 @@ export const routes: Routes = [
   { path: 'emplacement-test', redirectTo: 'emplacements' },
   // code fournisseur → code Kablem (comptes du magasin)
   { path: 'identification', component: Identification, canActivate: [authGuard], title: 'Identification · Magasin Kablem' },
-  // inventaire des bobines (migration 054) : rôle « inventaire » et administrateur
-  { path: 'inventaire', component: Inventaire, canActivate: [authGuard, inventaireGuard], title: 'Inventaire · Magasin Kablem' },
   // correction des tickets (migration 059) : rôle « correction des tickets » et administrateur
   { path: 'correction-tickets', loadComponent: () => import('./pages/correction-tickets/correction-tickets').then((m) => m.CorrectionTickets), canActivate: [authGuard, correctionTicketsGuard], title: 'Correction des tickets · Magasin Kablem' },
   // règles de l'application (administrateur) : étiquette non unique par opération et famille

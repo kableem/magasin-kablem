@@ -40,13 +40,7 @@
     <!-- Sidebar -->
     <aside class="sidebar">
       <nav>
-        @if (estInventaire()) {
-          <span class="section">Inventaire</span>
-          <a [routerLink]="lienInventaire.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienInventaire.libelle">
-            <svg viewBox="0 0 24 24"><path [attr.d]="lienInventaire.icone" /></svg>
-            <span>{{ lienInventaire.libelle }}</span>
-          </a>
-        } @else if (estCorrection()) {
+        @if (estCorrection()) {
           <span class="section">Tickets</span>
           <a [routerLink]="lienCorrection.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienCorrection.libelle">
             <svg viewBox="0 0 24 24"><path [attr.d]="lienCorrection.icone" /></svg>
@@ -85,12 +79,6 @@
           <svg viewBox="0 0 24 24"><path [attr.d]="lienIdentification.icone" /></svg>
           <span>{{ lienIdentification.libelle }}</span>
         </a>
-        @if (voitInventaire()) {
-          <a [routerLink]="lienInventaire.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienInventaire.libelle">
-            <svg viewBox="0 0 24 24"><path [attr.d]="lienInventaire.icone" /></svg>
-            <span>{{ lienInventaire.libelle }}</span>
-          </a>
-        }
         @if (voitCorrection()) {
           <a [routerLink]="lienCorrection.chemin" routerLinkActive="actif" class="lien" [attr.title]="lienCorrection.libelle">
             <svg viewBox="0 0 24 24"><path [attr.d]="lienCorrection.icone" /></svg>

@@ -87,15 +87,6 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
           <ion-icon class="fleche" name="chevron-forward"></ion-icon>
         </a>
         @if (gestionnaire()) {
-          <a class="carte inventaire k-apparait" routerLink="/inventaire-bobines" style="animation-delay: 150ms">
-            <span class="bulle"><ion-icon name="clipboard-outline"></ion-icon></span>
-            <span class="texte">
-              <strong>Inventaire bobines</strong>
-              <small>Compter les bobines, emplacement par emplacement</small>
-              <span class="etapes"><i>Emplacement</i><i>Tickets verts</i><i>Terminer</i></span>
-            </span>
-            <ion-icon class="fleche" name="chevron-forward"></ion-icon>
-          </a>
           <a class="carte ranger k-apparait" routerLink="/gestion-stock" style="animation-delay: 150ms">
             <span class="bulle"><ion-icon name="layers-outline"></ion-icon></span>
             <span class="texte">
@@ -163,7 +154,6 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
     .ranger { min-height: 104px; color: var(--k-nuit); background: var(--k-vert-clair); border: 1px solid #bfe6cf; }
     .ranger .bulle { color: #fff; background: var(--k-vert); }
     .wip .bulle { color: #fff; background: #c77a12; }
-    .inventaire .bulle { color: #fff; background: #6c3fb5; }
     .correction .bulle { color: #fff; background: #c26a00; }
     .ranger .texte strong { font-size: 23px; }
     .ranger .etapes i { color: var(--k-vert); background: var(--k-surface); }

@@ -60,7 +60,7 @@ const DEFINITION_BLOCS: DefinitionBloc[] = [
   { lettre: 'E', nbFacades: 2, emplacements: 14, niveauxCosses: [1, 2, 3], nbNiveaux: 6 }, // un niveau de plus : 4 et 5 = connecteurs
   { lettre: 'F', nbFacades: 2, emplacements: 17, niveauxAbsents: [2] }, // pas de niveau 2 (0774-0790, 0859-0875 retirées le 2026-12-09) : 4 niveaux
   { lettre: 'G', nbFacades: 2, emplacements: 17 }, // 17 places par façade, comme F (2026-12-09)
-  { lettre: 'H', nbFacades: 1, emplacements: 23 }, // 23 places (étiquettes 1080 à 1102 au niveau 0, 2026-12-12)
+  { lettre: 'H', nbFacades: 1, emplacements: 23, niveauxAbsents: [3] }, // 23 places (1080 à 1102 au niveau 0) ; pas de niveau 3 (1149 à 1171 retirées le 2026-12-23)
 ];
 
 export function codeEmplacement(bloc: string, niveau: number, numero: number): string {
@@ -148,33 +148,43 @@ export function typeDuNiveau(niveau: number): 'bobine' | 'cosse' | 'connecteur' 
   return niveau === 0 ? 'bobine' : niveau <= 2 ? 'cosse' : 'connecteur';
 }
 
-// Niveau 0 : bobines des imports dans les blocs A à D ; blocs E à G = bobines WIP P1 (retours entamés de la
-// production, entrés par l'inventaire, toujours sortis en premier). Bloc H : pas utilisé pour le moment.
-// Emplacements bloqués : on n'y pose rien.
-export const BLOCS_BOBINES = ['A', 'B', 'C', 'D'];
+// Niveau 0 : bobines des imports dans les blocs A à D et H ; blocs E à G = bobines WIP P1 (retours entamés de la
+// production, toujours sortis en premier). Bloc H (2026-12-23) : niveau 0 = bobines, niveaux 1, 2 et 4 = places mixtes
+// (cosses séparées, palettes de cartons de cosses ou connecteurs). Emplacements bloqués : on n'y pose rien.
+export const BLOCS_BOBINES = ['A', 'B', 'C', 'D', 'H'];
+export const BLOCS_MIXTES = ['H'];
+export const FAMILLES_MIXTES = ['cosse', 'carton_cosse', 'connecteur'];
 export const BLOCS_WIP = ['E', 'F', 'G'];
 // Niveau 1 des blocs A, B et F : réservé aux palettes de cartons de cosses
 export const BLOCS_CARTONS_COSSES = ['A', 'B', 'F'];
-export const RAISON_BLOC_H = "bloc H : pas encore utilisé par l'application";
 export const EMPLACEMENTS_BLOQUES = new Map<string, string>([
   ['D000', 'près du bureau : obstacle, on ne peut pas y poser de bobine'],
   ...['D300', 'D301', 'D400', 'D401'].map((c): [string, string] => [c, 'près du bureau : pas de place pour les connecteurs aux niveaux 3 et 4']),
 ]);
 export const estBobineWip = (e: Emplacement): boolean => e.niveau === 0 && BLOCS_WIP.includes(e.bloc);
-export const estNonUtilise = (e: Emplacement): boolean => e.bloc === 'H';
-export const estBloque = (e: Emplacement): boolean => EMPLACEMENTS_BLOQUES.has(e.code) || estNonUtilise(e);
+// plus aucun bloc non utilisé depuis le 2026-12-23 (le bloc H est entré dans l'application)
+export const estNonUtilise = (_e: Emplacement): boolean => false;
+export const estBloque = (e: Emplacement): boolean => EMPLACEMENTS_BLOQUES.has(e.code);
+// Place mixte du bloc H (niveaux 1, 2 et 4)
+export const estMixte = (e: Emplacement): boolean => e.niveau > 0 && BLOCS_MIXTES.includes(e.bloc);
 // Pourquoi on n'y pose rien
-export const raisonBlocage = (code: string): string | undefined =>
-  EMPLACEMENTS_BLOQUES.get(code) ?? (/^H\d{3}$/.test(code) ? RAISON_BLOC_H : undefined);
+export const raisonBlocage = (code: string): string | undefined => EMPLACEMENTS_BLOQUES.get(code);
 
 // Type de produit rangé à cet emplacement (bloc E : le niveau 3 est pour les cosses)
 // bobine_wip : niveau 0 des blocs E à G (bobines WIP P1) ; carton_cosse : niveau 1 des blocs A, B et F (palettes de
-// cartons de cosses) ; bloque : on n'y pose rien (dont tout le bloc H)
-export function typeEmplacement(e: Emplacement): 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur' | 'bobine_wip' | 'bloque' {
+// cartons de cosses) ; mixte : niveaux 1, 2 et 4 du bloc H ; bloque : on n'y pose rien
+export function typeEmplacement(e: Emplacement): 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur' | 'bobine_wip' | 'mixte' | 'bloque' {
   if (estBloque(e)) return 'bloque';
   if (e.niveau === 0) return estBobineWip(e) ? 'bobine_wip' : 'bobine';
+  if (estMixte(e)) return 'mixte';
   if (e.niveau === 1 && BLOCS_CARTONS_COSSES.includes(e.bloc)) return 'carton_cosse';
   return BLOCS.find((b) => b.lettre === e.bloc)?.niveauxCosses.includes(e.niveau) ? 'cosse' : 'connecteur';
+}
+
+// L'emplacement reçoit-il cette famille ? Places mixtes du bloc H : cosses, cartons de cosses et connecteurs
+export function accepteFamille(e: Emplacement, famille: string): boolean {
+  const t = typeEmplacement(e);
+  return t === famille || (t === 'mixte' && FAMILLES_MIXTES.includes(famille));
 }
 
 // ---------- Règle « rangement libre » (page Règles) ----------
@@ -191,7 +201,7 @@ export function horsZone(e: Emplacement, lignes: { type: string; palette_cosses_
     if (t === 'bloque') return true;
     if (t === 'bobine_wip') return l.type !== 'bobine';
     if (t === 'carton_cosse') return l.type !== 'cosse';
-    return t !== familleLigne(l);
+    return !accepteFamille(e, familleLigne(l));
   });
 }
 
@@ -248,8 +258,9 @@ const NUMEROTATION: Record<string, Record<number, string[]>> = {
   // bloc G : niveau 0 (bobines WIP P1) ; façade A 0910 → 0926, façade B 1011 → 0995 (le premier contre le mur du fond)
   'G-2': { 0: suite(910, 926) },
   'G-1': { 0: suite(1011, 995) },
-  // bloc H (pas encore géré par l'application) : niveau 0 numéroté 1080 → 1102, du mur du fond au bout ouvert (2026-12-12)
-  'H-1': { 0: suite(1080, 1102) },
+  // bloc H, du mur du fond au bout ouvert : niveau 0 1080 → 1102 (2026-12-12) ;
+  // niveau 1 1103 → 1125, niveau 2 1126 → 1148, niveau 4 1172 → 1194 (2026-12-23 ; niveau 3 1149 → 1171 retiré)
+  'H-1': { 0: suite(1080, 1102), 1: suite(1103, 1125), 2: suite(1126, 1148), 4: suite(1172, 1194) }, // 1149 à 1171 : niveau 3 retiré
 };
 
 // Code de l'application → numéro du magasin (ex. A110 → 0012)

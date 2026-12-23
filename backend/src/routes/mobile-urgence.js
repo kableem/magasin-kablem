@@ -381,7 +381,7 @@ router.post('/:id/poser', operation('rangement', async (connexion, req) => {
       message: `Ce QR ne correspond à aucun emplacement du magasin. Scannez l'étiquette de ${u.emplacement_propose}.`,
     });
   }
-  if (!R.estTampon(code) && R.typeEmplacement(code) !== ligne.type) {
+  if (!R.estTampon(code) && !R.accepteFamille(code, ligne.type)) {
     return enregistrer(connexion, req, 'rangement', 'faux_emplacement', {
       ...base, message: `${code} n'est pas un emplacement de ${LIBELLE[ligne.type]}s : posez le colis en ${u.emplacement_propose}. Rien n'est enregistré.`,
     });

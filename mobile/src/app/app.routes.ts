@@ -15,8 +15,6 @@ export const routes: Routes = [
   { path: 'e/:code', canActivate: [connecteGuard], loadComponent: () => import('./pages/consulter/consulter.page').then((m) => m.ConsulterPage) },
   // filiste : demandes de matériel au magasin (sa seule page)
   { path: 'demande', canActivate: [connecteGuard], loadComponent: () => import('./pages/demande/demande.page').then((m) => m.DemandePage) },
-  // inventaire des bobines (migration 054) : rôle « inventaire » et administrateur
-  { path: 'inventaire-bobines', canActivate: [connecteGuard], loadComponent: () => import('./pages/inventaire-bobines/inventaire-bobines.page').then((m) => m.InventaireBobinesPage) },
   // correction des tickets (migration 059) : rôle « correction des tickets » et administrateur
   { path: 'correction-tickets', canActivate: [connecteGuard], loadComponent: () => import('./pages/correction-tickets/correction-tickets.page').then((m) => m.CorrectionTicketsPage) },
   // retour WIP P1 (migration 053) : bobines revenues de la production

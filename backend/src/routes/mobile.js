@@ -982,7 +982,7 @@ router.post('/rangement/suggestion', async (req, res, next) => {
       const { n } = await sourceLibre(connexion, ligne, ticket);
       if (!n) return repondre('sans_emplacement', { ...donnees, message: `Plus rien à ranger pour ${ticket.reference} lot ${ticket.lot} : appelez le chef.` });
       const quoi = ticket.cle ? `le colis n° ${ticket.colis}` : `${n} × ${ticket.reference}`;
-      const ou = ligne.type === 'bobine' ? 'à la place de votre choix au niveau 0 (blocs A à D)' : 'où vous voulez';
+      const ou = ligne.type === 'bobine' ? 'à la place de votre choix au niveau 0 (blocs A à D et H)' : 'où vous voulez';
       return repondre('a_ranger', {
         ...donnees, emplacements_prevus: [],
         extra: { suggestion: { ...SUGGESTION_LIBRE, quantite: n } },
@@ -1101,7 +1101,7 @@ async function suggestionPalette(connexion, paletteId, scanne) {
     return ['a_ranger', {
       ...e.base, emplacements_prevus: [],
       extra: { palette_cosses: e.vue, suggestion: { ...SUGGESTION_LIBRE, quantite: e.vue.cosses } },
-      message: `${e.nom} : rangement libre, posez toute la palette sur l'emplacement vide de votre choix${e.palette.famille === 'bobine' ? ' au niveau 0 (blocs A à D)' : ''}, puis scannez son étiquette.`,
+      message: `${e.nom} : rangement libre, posez toute la palette sur l'emplacement vide de votre choix${e.palette.famille === 'bobine' ? ' au niveau 0 (blocs A à D et H)' : ''}, puis scannez son étiquette.`,
     }];
   }
   const place = await placePalette(connexion, e.palette, e.vue);
@@ -1132,7 +1132,7 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
     // Rangement libre : l'emplacement choisi par le magasinier, s'il est entièrement vide (une palette est seule sur sa place)
     // bobines : toujours au niveau 0 des blocs A à D (ou zone tampon)
     if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
-      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Choisissez une place vide de cette zone. Rien n'est enregistré.` });
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D et H), pas en ${code}. Choisissez une place vide de cette zone. Rien n'est enregistré.` });
     }
     const ici = (await occupationLibre(connexion, libres)).find((l) => l.emplacement === code);
     if (ici) {
@@ -1140,11 +1140,11 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
     }
   } else {
     if (bobines && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine') {
-      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}. Rien n'est enregistré.` });
+      return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `Une palette de bobines se range au niveau 0 (blocs A à D et H), pas en ${code}. Rien n'est enregistré.` });
     }
     const connecteurs = palette.famille === 'connecteur';
-    if (!bobines && !R.estTampon(code) && R.typeEmplacement(code) !== (connecteurs ? 'connecteur' : 'carton_cosse')) {
-      const ou = connecteurs ? 'Une palette de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)' : 'Une palette de cartons de cosses se range au niveau 1 des blocs A, B et F';
+    if (!bobines && !R.estTampon(code) && !R.accepteFamille(code, connecteurs ? 'connecteur' : 'carton_cosse')) {
+      const ou = connecteurs ? 'Une palette de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E) ou au bloc H' : 'Une palette de cartons de cosses se range au niveau 1 des blocs A, B et F ou au bloc H';
       return enregistrer(connexion, req, 'rangement', 'faux_emplacement', { ...donnees, message: `${ou}, pas en ${code}. Rien n'est enregistré.` });
     }
     // Seul l'emplacement donné par l'application est accepté (le même calcul que la suggestion) : la palette ne se pose

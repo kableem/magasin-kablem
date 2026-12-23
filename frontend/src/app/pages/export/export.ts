@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { DemandesProduction } from './demandes-production';
 import { FichierBobines } from './fichier-bobines';
+import { SituationReference } from './situation-reference';
 import { HttpClient } from '@angular/common/http';
 import { AuthService } from '../../services/auth';
 import { ToastService } from '../../services/toast';
@@ -19,7 +20,7 @@ import {
 // (bouton « Exporter ») : les lots et les emplacements sont imposés par le FIFO.
 @Component({
   selector: 'app-export',
-  imports: [FormsModule, DatePipe, DemandesProduction, FichierBobines],
+  imports: [FormsModule, DatePipe, DemandesProduction, FichierBobines, SituationReference],
   templateUrl: './export.html',
   styleUrl: './export.css',
 })
@@ -31,7 +32,7 @@ export class Export implements OnInit {
   readonly estAdministrateur = computed(() => this.auth.utilisateur()?.role === 'admin');
   readonly suppression = signal<number | null>(null);
   // Deux vues : les demandes de la production (par défaut) et le détail des sorties
-  readonly vue = signal<'demandes' | 'sorties' | 'fichier'>('demandes');
+  readonly vue = signal<'demandes' | 'sorties' | 'fichier' | 'situation'>('demandes');
   readonly nbDemandes = signal(0); // demandes à servir (badge du bouton)
 
   readonly types = TYPES_PRODUIT;

@@ -20,7 +20,6 @@ import {
 } from '../../services/reception';
 import { ToastService } from '../../services/toast';
 import { ImportStock } from './import-stock';
-import { SituationReference } from './situation-reference';
 import { HttpClient } from '@angular/common/http';
 import { AuthService, peutGererMagasin } from '../../services/auth';
 import {
@@ -29,6 +28,7 @@ import {
   RANG_PROXIMITE,
   codeDuNumero,
   typeEmplacement,
+  accepteFamille,
   raisonBlocage,
   NUMEROS_MAGASIN,
   TOUS_LES_EMPLACEMENTS,
@@ -45,7 +45,7 @@ const typeAttendu = (l: { type: string; palette_cosses_id?: number | null }) =>
 
 @Component({
   selector: 'app-stock',
-  imports: [FormsModule, DatePipe, RouterLink, ImportStock, SituationReference],
+  imports: [FormsModule, DatePipe, RouterLink, ImportStock],
   templateUrl: './stock.html',
   styleUrl: './stock.css',
 })
@@ -128,9 +128,12 @@ export class Stock implements OnInit {
         ? placeConnecteur(ligne, occ)
         : placeDisponible(ligne, occupants.get(code) ?? []);
     };
-    // Du plus proche au plus loin de la porte, puis la zone tampon
+    // Du plus proche au plus loin de la porte, puis les places mixtes du bloc H, puis la zone tampon
     return [
       ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === typeAttendu(ligne) && accepte(e.code, e.niveau)).map(
+        (e) => e.code
+      ),
+      ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === 'mixte' && accepteFamille(e, typeAttendu(ligne)) && accepte(e.code, e.niveau)).map(
         (e) => e.code
       ),
       ...placesTampon(this.capaciteTampon()).filter((c) => accepte(c, 3)),
@@ -341,11 +344,11 @@ export class Stock implements OnInit {
       this.erreurAffectation.set(
         typeEmplacement(emplacement) === 'bloque'
           ? `On ne pose rien en ${valeur} : ${raisonBlocage(emplacement.code)}.`
-          : `${valeur} sert aux bobines WIP P1 (blocs E à G, niveau 0, entrées par l'inventaire) : les bobines des imports vont dans les blocs A à D.`
+          : `${valeur} sert aux bobines WIP P1 (blocs E à G, niveau 0) : les bobines des imports vont dans les blocs A à D et H.`
       );
       return;
     }
-    if (emplacement && typeEmplacement(emplacement) !== typeAttendu(ligne)) {
+    if (emplacement && !accepteFamille(emplacement, typeAttendu(ligne))) {
       this.erreurAffectation.set(
         `Une palette « ${this.libelle(ligne)} » se range au ${this.libelleNiveaux[typeAttendu(ligne)]} (${valeur} : bloc ${emplacement.bloc}, niveau ${emplacement.niveau}).`
       );

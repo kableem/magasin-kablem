@@ -28,10 +28,8 @@ const mobileUrgenceRoutes = require('./routes/mobile-urgence');
 const mobileDescenteRoutes = require('./routes/mobile-descente');
 const mobileRangerRoutes = require('./routes/mobile-ranger');
 const rangerRoutes = require('./routes/ranger');
-const mobileInventaireRoutes = require('./routes/mobile-inventaire');
 const mobileGestionStockRoutes = require('./routes/mobile-gestion-stock');
 const mobileWipRoutes = require('./routes/mobile-wip');
-const inventaireBobines = require('./routes/inventaire-bobines');
 const journalRoutes = require('./routes/journal');
 const { verifierToken, exigerRole, exigerMagasin, exigerGestionnaire } = require('./middleware/auth');
 
@@ -94,11 +92,7 @@ app.use('/api/mobile/palettes-cosses', verifierToken, exigerMagasin(), mobilePal
 app.use('/api/mobile/urgence', verifierToken, exigerMagasin(), mobileUrgenceRoutes);
 app.use('/api/mobile/descente', verifierToken, exigerMagasin(), mobileDescenteRoutes);
 app.use('/api/mobile/ranger', verifierToken, exigerMagasin(), mobileRangerRoutes);
-app.use('/api/mobile/inventaire', verifierToken, exigerGestionnaire(), mobileInventaireRoutes);
 // Gestion de stock (migration 052) : le compte « gestion de stock » et l'administrateur seulement
-// Inventaire des bobines (migration 054) : rôle « inventaire » et administrateur ; le mobile compte, le web montre
-app.use('/api/mobile/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.mobile);
-app.use('/api/inventaire-bobines', verifierToken, exigerRole('inventaire', 'admin'), inventaireBobines.web);
 // Correction des tickets (migrations 059 et 060) : rôle « correction des tickets » et administrateur
 // chef de magasin aussi (2026-12-19) : il corrige et imprime, mais n'efface rien (DELETE réservés à l'administrateur)
 app.use('/api/mobile/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin', 'chef_magasin'), require('./routes/correction-tickets').mobile);

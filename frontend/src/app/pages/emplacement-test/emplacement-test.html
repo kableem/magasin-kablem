@@ -61,7 +61,7 @@
   <div class="bandeau-regle libre">
     <strong>Rangement libre actif</strong> : l'application ne propose pas d'emplacement, les magasiniers choisissent.
     @if (libellesLibres()) { Zones pas imposées pour les {{ libellesLibres() }}. }
-    @if (rangementLibre().includes('bobine')) { Bobines : place au choix, mais toujours au niveau 0 (blocs A à D) et en WIP P1 pour les retours. }
+    @if (rangementLibre().includes('bobine')) { Bobines : place au choix, mais toujours au niveau 0 (blocs A à D et H) et en WIP P1 pour les retours. }
   </div>
 }
 @if (aDeplacer().length) {

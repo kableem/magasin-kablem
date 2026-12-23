@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { ToastService } from '../../services/toast';
+import { nomEmplacement } from '../emplacements/plan-magasin';
 
 // Fichier Oracle du WIP P1 sur le serveur et sa dernière actualisation (« Actualiser depuis Oracle »)
 interface EtatOracle {
@@ -24,11 +25,19 @@ interface Cumul {
   sans_pieces: number;
   emplacements: number;
 }
+// une bobine sur une place WIP P1 du magasin
+interface LigneWip {
+  reference: string;
+  emplacement: string;
+  lot: string;
+  niveau: number | null;
+}
 interface Situation {
   reference: string;
   famille: string | null;
   mp: Cumul;
   wip_application: Cumul;
+  wip_detail?: LigneWip[];
   wip_p1: { quantite: number | null; disponible: boolean; fichier: string | null; modifie_le: string | null; message: string | null };
 }
 
@@ -84,7 +93,7 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
         <div class="boutons">
           <button type="button" class="btn btn-secondaire" [disabled]="actualisation()" (click)="actualiser()" [title]="etat()?.partage ? AIDE_RELIRE : AIDE_ORACLE">
             <svg viewBox="0 0 24 24" [class.tourne]="actualisation()"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></svg>
-            {{ actualisation() ? (etat()?.partage ? 'Lecture…' : 'Actualisation… (environ 30 s)') : 'Actualiser depuis Oracle' }}
+            {{ actualisation() ? (etat()?.partage ? 'Lecture…' : 'Actualisation… (environ 30 s)') : 'Actualiser' }}
           </button>
         </div>
       </div>
@@ -97,7 +106,7 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
           <thead><tr><th>Sous-inventaire</th><th class="droite">Quantité totale</th><th>Détail</th></tr></thead>
           <tbody>
             <tr>
-              <td><span class="si mp">02_MP</span><small>Magasin (application)</small></td>
+              <td><span class="si mp">02_MP</span></td>
               <td class="droite qte">{{ s.mp.pieces === null ? '—' : (s.mp.approx ? '≈ ' : '') + nombre(s.mp.pieces) }}</td>
               <td class="detail">
                 @if (s.mp.produits) {
@@ -109,7 +118,7 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
               </td>
             </tr>
             <tr>
-              <td><span class="si wip">02_WIP_P1</span><small>Oracle (fichier Excel)</small></td>
+              <td><span class="si wip">02_WIP_P1</span></td>
               <td class="droite qte" [class.negatif]="(s.wip_p1.quantite ?? 0) < 0">{{ s.wip_p1.quantite === null ? '—' : nombre(s.wip_p1.quantite) }}</td>
               <td class="detail">
                 @if (!s.wip_p1.disponible) {
@@ -125,8 +134,34 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
             </tr>
           </tbody>
         </table>
-        @if (s.wip_application.produits) {
-          <p class="note">Dans l'application, {{ s.wip_application.produits }} {{ libelle(s, s.wip_application.produits) }} de cette référence {{ s.wip_application.produits > 1 ? 'sont rangées' : 'est rangée' }} sur les places WIP P1 (pas comptées dans 02_MP).</p>
+        <!-- WIP du magasin (2026-12-23) : les bobines de la référence posées sur les places WIP P1, une ligne chacune -->
+        @if (s.famille === 'bobine' || s.wip_detail?.length) {
+          <h3>WIP du magasin</h3>
+          @if (s.wip_detail?.length) {
+            <table class="wip">
+              <thead><tr><th>Référence</th><th>Emplacement</th><th>Lot</th><th>Niveau</th></tr></thead>
+              <tbody>
+                @for (l of s.wip_detail; track $index) {
+                  <tr>
+                    <td class="mono">{{ l.reference }}</td>
+                    <td><span class="empl" [title]="'Code application : ' + l.emplacement">{{ nom(l.emplacement) }}</span></td>
+                    <td class="mono">{{ l.lot }}</td>
+                    <td>
+                      @if (l.niveau !== null) { <span class="niv" [class]="'niv n' + l.niveau">{{ l.niveau }}</span> }
+                      @else { <span class="detail">non noté</span> }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="4">Total WIP du magasin : {{ s.wip_detail!.length }} bobine{{ s.wip_detail!.length > 1 ? 's' : '' }} · {{ s.wip_application.emplacements }} emplacement{{ s.wip_application.emplacements > 1 ? 's' : '' }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          } @else {
+            <p class="note">Aucune bobine de cette référence sur les places WIP du magasin.</p>
+          }
         }
       }
     </section>
@@ -157,6 +192,17 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
     .alerte { color: #a34b00; font-weight: 700; }
     .ancien { color: #a34b00; font-weight: 700; }
     .note { margin: 10px 0 0; font-size: 13px; color: var(--gris); }
+    h3 { margin: 22px 0 0; font-size: 15px; color: var(--nuit); }
+    h3 small { margin-left: 6px; font-size: 12.5px; font-weight: 500; color: var(--gris); }
+    table.wip { margin-top: 8px; }
+    table.wip td { padding: 8px 10px; }
+    table.wip tfoot td { font-weight: 900; color: var(--nuit); background: #f4f6fb; border-top: 2px solid var(--bord); }
+    table.wip tfoot small { display: block; font-weight: 600; color: var(--gris); }
+    .empl { display: inline-block; padding: 2px 9px; font-family: Consolas, monospace; font-weight: 800; color: #1a3b8c; background: #e7f0fc; border-radius: 7px; }
+    .niv { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 3px; font-size: 12px; font-weight: 900; border-radius: 50%; color: #fff; }
+    .niv.n1 { background: #c0392b; }
+    .niv.n2 { background: #d68910; }
+    .niv.n3 { background: #1e8449; }
     .oracle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 10px 12px; background: #f6f8fc; border: 1px solid var(--bord); border-radius: 12px; }
     .etat { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; color: var(--nuit); }
     .etat small { font-size: 12.5px; color: #0f6a3a; }
@@ -175,6 +221,7 @@ export class SituationReference implements OnInit {
   readonly AIDE_RELIRE = "Relit le fichier Oracle tenu à jour par l'informatique";
   readonly AIDE_ORACLE = "Le serveur demande les chiffres à Oracle (il doit être sur le réseau de l'entreprise)";
   readonly actualisation = signal(false);
+  readonly nom = nomEmplacement;
   readonly situation = signal<Situation | null>(null);
   readonly suggestions = signal<string[]>([]);
   readonly chargement = signal(false);

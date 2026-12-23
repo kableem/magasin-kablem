@@ -153,7 +153,7 @@ function vueBobines(p, bobines, sortis) {
   return { ...v, contenu: contenuPalette(v) };
 }
 
-// Emplacement d'une palette de bobines : un emplacement entièrement vide du niveau 0 (blocs A à D), près de la
+// Emplacement d'une palette de bobines : un emplacement entièrement vide du niveau 0 (blocs A à D et H), près de la
 // référence la plus nombreuse de la palette, sinon le plus proche de la porte (règles 4 et 5 du moteur) ; sinon une
 // place tampon vide ; null s'il n'y en a aucun. occupation : stock + places réservées ; bobines : { reference, lot }.
 function emplacementPaletteBobines(occupation, capaciteTampon, bobines) {

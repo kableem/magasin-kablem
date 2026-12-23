@@ -3,7 +3,7 @@ import { codeDuNumero, estCodeValide } from './plan';
 
 // filiste (migration 048) : la production, sur le mobile seulement ; il demande du matériel au magasin
 // gestion_stock (migration 052) : compte séparé pour scanner le stock réel du magasin (session Gestion de stock)
-export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'inventaire' | 'correction_tickets';
+export type Role = 'admin' | 'chef_magasin' | 'magasinier' | 'filiste' | 'gestion_stock' | 'correction_tickets';
 
 export interface Utilisateur {
   id: number;
@@ -24,7 +24,6 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   magasinier: 'Magasinier',
   filiste: 'Filiste',
   gestion_stock: 'Gestion de stock',
-  inventaire: 'Inventaire',
   correction_tickets: 'Correction des tickets',
 };
 
@@ -480,22 +479,6 @@ export interface MesDeplacements {
   produits: number;
   liberes: number;
   mouvements: MouvementRanger[];
-}
-
-// Inventaire initial (chef de magasin, administrateur)
-export interface EmplacementInventaire {
-  code: string;
-  niveau: number | null;
-  tampon: boolean;
-  contenu: { reception_id: number; reference: string; lot: string; type: TypeProduit; taille_bobine: string | null; type_cosse?: 'axiale' | 'plat' | null; quantite: number }[];
-  inventorie_le: string | null;
-}
-
-export interface InventaireValide {
-  code: string;
-  total: number;
-  ecarts: { reference: string; lot: string; application: number; compte: number }[];
-  message: string;
 }
 
 // Réception des bobines et des cosses palette par palette

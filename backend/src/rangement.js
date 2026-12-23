@@ -26,25 +26,25 @@
 //  - Connecteurs : règles 1 et 5 d'abord au niveau 3, puis aux niveaux de l'élévateur (4, et 5 du bloc E)
 //    seulement si aucune place ne convient au niveau 3 ; ensuite zone tampon.
 
-const { TOUS, lireCode, typeEmplacement, EMPLACEMENTS_BLOQUES, estPlaceWip } = require('./plan');
+const { TOUS, lireCode, typeEmplacement, EMPLACEMENTS_BLOQUES, estPlaceWip, accepteFamille, FAMILLES_MIXTES } = require('./plan');
 
 // Niveaux de chaque type (bloc E : le niveau 3 est aussi pour les cosses)
 // carton_cosse : palettes de cartons de cosses, niveau 1 des blocs A, B et F seulement (décision du 2026-12-09)
 const NIVEAUX_PAR_TYPE = { bobine: [0], cosse: [1, 2, 3], carton_cosse: [1], connecteur: [3, 4, 5] }; // 5 : bloc E seulement
 const LIBELLE_NIVEAUX = {
   bobine: 'niveau 0',
-  cosse: 'niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E)',
-  carton_cosse: 'niveau 1 des blocs A, B et F',
-  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E)',
+  cosse: 'niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E), ou bloc H',
+  carton_cosse: 'niveau 1 des blocs A, B et F, ou bloc H',
+  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E), ou bloc H',
 };
 // Une palette de cartons de cosses se range en haut, avec les connecteurs ; une cosse séparée en bas
 const typeAttendu = (l) => (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type);
 // « se range au niveau 0 », « se range aux niveaux 1 et 2 »
 const AU_NIVEAU = {
   bobine: 'au niveau 0',
-  cosse: 'aux niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E)',
-  carton_cosse: 'au niveau 1 des blocs A, B et F',
-  connecteur: 'aux niveaux 3 et 4 (4 et 5 du bloc E)',
+  cosse: 'aux niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E), ou au bloc H',
+  carton_cosse: 'au niveau 1 des blocs A, B et F, ou au bloc H',
+  connecteur: 'aux niveaux 3 et 4 (4 et 5 du bloc E), ou au bloc H',
 };
 const BOBINES_PAR_PALETTE = { grande: 1, moyenne: 2, petite: 6 };
 const COSSES_PAR_PALETTE = 10; // cosses plates
@@ -119,13 +119,24 @@ function emplacementsCosses() {
   );
 }
 
-// Niveaux du haut (connecteurs et palettes de connecteurs) : le niveau 3 d'abord, puis l'élévateur (4, et 5 du bloc E)
+// Places mixtes du bloc H (2026-12-23, niveaux 1, 2 et 4) : cosses, cartons de cosses ou connecteurs ; prises en dernier,
+// du niveau le plus bas au plus haut, puis de la plus proche à la plus loin de la porte
+function emplacementsMixtes() {
+  return TOUS.filter((c) => typeEmplacement(c) === 'mixte').sort((a, b) => a[1] - b[1] || distance(a) - distance(b) || a.localeCompare(b));
+}
+const mixtesPour = (type) => (FAMILLES_MIXTES.includes(type) ? emplacementsMixtes() : []);
+
+// Niveaux du haut (connecteurs et palettes de connecteurs) : le niveau 3 d'abord, puis l'élévateur (4, et 5 du bloc E),
+// puis les places mixtes du bloc H
 function emplacementsHaut() {
-  return [...emplacementsParProximite(3, 'connecteur'), ...emplacementsParProximite(4, 'connecteur'), ...emplacementsParProximite(5, 'connecteur')];
+  return [...emplacementsParProximite(3, 'connecteur'), ...emplacementsParProximite(4, 'connecteur'), ...emplacementsParProximite(5, 'connecteur'), ...emplacementsMixtes()];
 }
 
-// Emplacements d'un type de produit, dans l'ordre où on les remplit
+// Emplacements d'un type de produit, dans l'ordre où on les remplit (places mixtes du bloc H à la fin)
 function emplacementsDuType(type) {
+  return [...emplacementsDuTypeSeul(type), ...mixtesPour(type)];
+}
+function emplacementsDuTypeSeul(type) {
   if (type === 'cosse') return emplacementsCosses();
   return NIVEAUX_PAR_TYPE[type].flatMap((n) => emplacementsParProximite(n, type));
 }
@@ -252,11 +263,15 @@ function chercherEnRayon(unite, contenu, candidats) {
 // Choisit l'emplacement d'une unité et met à jour l'état du magasin.
 // capaciteTampon = 0 : pas de zone tampon (l'unité reste sans place si le rayonnage est plein).
 function choisirEmplacement(unite, contenu, capaciteTampon) {
-  // Connecteurs : niveau 3 d'abord ; le niveau 4 (élévateur) seulement s'il ne reste rien au niveau 3
-  const passes =
-    typeAttendu(unite) === 'connecteur'
+  // Connecteurs : niveau 3 d'abord ; le niveau 4 (élévateur) seulement s'il ne reste rien au niveau 3.
+  // Cosses, cartons de cosses, connecteurs : les places mixtes du bloc H en dernier recours (2026-12-23)
+  const type = typeAttendu(unite);
+  const passes = [
+    ...(type === 'connecteur'
       ? [emplacementsParProximite(3, 'connecteur'), [...emplacementsParProximite(4, 'connecteur'), ...emplacementsParProximite(5, 'connecteur')]]
-      : [emplacementsDuType(typeAttendu(unite))];
+      : [emplacementsDuTypeSeul(type)]),
+    mixtesPour(type),
+  ].filter((p) => p.length);
   for (const candidats of passes) {
     const choix = chercherEnRayon(unite, contenu, candidats);
     if (choix) return choix;
@@ -342,7 +357,7 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon, { libr
     if (e && !libre && typeEmplacement(emplacement) === 'bobine_wip') {
       return `${emplacement} (bloc ${e.bloc}, niveau 0) sert aux bobines WIP P1 : les bobines des imports vont dans les blocs A à D`;
     }
-    if (e && !libre && typeEmplacement(emplacement) !== typeAttendu(ligne)) {
+    if (e && !libre && !accepteFamille(emplacement, typeAttendu(ligne))) {
       if (ligne.type === 'cosse' && ligne.palette_cosses_id) {
         return `Une palette de cartons de cosses se range ${AU_NIVEAU.carton_cosse}, pas en ${emplacement}`;
       }
@@ -448,6 +463,8 @@ module.exports = {
   emplacementsParProximite,
   emplacementsDuType,
   emplacementsHaut,
+  emplacementsMixtes,
+  accepteFamille,
   typeAttendu,
   capacite,
   peutPartager,

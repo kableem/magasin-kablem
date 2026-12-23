@@ -182,7 +182,7 @@ router.post('/:id/ranger', operation('rangement', async (connexion, req) => {
     const refusLibre = !R.emplacementValide(code, await capaciteTampon(connexion))
       ? "Ce QR ne correspond à aucun emplacement du magasin."
       : typePalette(p) === 'bobine' && !R.estTampon(code) && R.typeEmplacement(code) !== 'bobine'
-        ? `Une palette de bobines se range au niveau 0 (blocs A à D), pas en ${code}.`
+        ? `Une palette de bobines se range au niveau 0 (blocs A à D et H), pas en ${code}.`
       : (await occupation(connexion, true)).find((l) => l.emplacement === code && Number(l.quantite) > 0 && !(l.reserve && libres.includes(familleDe(l))))
         ? `${code} n'est pas vide : une palette entière se pose sur un emplacement vide. Choisissez-en un autre.`
         : null;

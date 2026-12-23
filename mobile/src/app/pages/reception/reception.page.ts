@@ -452,7 +452,7 @@ interface ModeScan {
                 @if (p.libre) {
                   <small>Palette {{ p.numero }} · {{ compte(p) }} · rangement libre</small>
                   <span class="k-etiquette grand">Au choix</span>
-                  <p>Posez-la sur l'emplacement vide de votre choix{{ p.type === 'bobine' ? ' au niveau 0 (blocs A à D)' : '' }}, puis scannez son étiquette.</p>
+                  <p>Posez-la sur l'emplacement vide de votre choix{{ p.type === 'bobine' ? ' au niveau 0 (blocs A à D et H)' : '' }}, puis scannez son étiquette.</p>
                 } @else {
                   <small>Palette {{ p.numero }} · {{ compte(p) }} · posez-la en</small>
                   <span class="k-etiquette grand">{{ p.emplacement | empl }}</span>

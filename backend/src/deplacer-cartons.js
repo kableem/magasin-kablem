@@ -136,7 +136,7 @@ async function arriveePourCartons(connexion, vers, famille = 'cosse') {
   const typeVers = R.typeEmplacement(vers);
   // rangement libre (page Règles) : les cartons vont où le magasinier veut (emplacement vide ou leur palette)
   const libre = (await rangementLibre(connexion)).includes(attendu);
-  if (!libre && !R.estTampon(vers) && typeVers !== attendu) {
+  if (!libre && !R.estTampon(vers) && !R.accepteFamille(vers, attendu)) {
     const quoi = { cosse: 'c\'est une place de cosses séparées', carton_cosse: 'le niveau 1 des blocs A, B et F est réservé aux cartons de cosses',
       connecteur: 'c\'est une place de connecteurs', bloque: `${vers} est bloqué` }[typeVers] ?? 'c\'est un emplacement de bobines';
     const ou = famille === 'connecteur' ? 'Un carton de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)'

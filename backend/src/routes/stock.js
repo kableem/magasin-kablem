@@ -176,12 +176,31 @@ router.get('/situation', async (req, res, next) => {
     };
     const [[article]] = await db.query('SELECT famille FROM articles_mp WHERE reference = ?', [reference]);
     const wip = await Oracle.quantiteWip(reference);
+    // WIP du magasin (2026-12-23) : les bobines de la référence sur les places WIP P1, une ligne chacune, avec leur
+    // niveau (1, 2 ou 3, noté au retour de la production : retours WIP encore au stock, à la même place).
+    const ids = [...new Set(avec.filter((l) => estPlaceWip(l.emplacement)).map((l) => l.reception_id))];
+    const [retours] = ids.length
+      ? await db.query('SELECT reception_id, emplacement, niveau FROM retours_wip WHERE reception_id IN (?) AND date_sortie IS NULL ORDER BY niveau IS NULL, niveau, id', [ids])
+      : [[]];
+    const surWip = avec.filter((l) => estPlaceWip(l.emplacement)).map((l) => {
+      const ici = retours.filter((b) => b.reception_id === l.reception_id && b.emplacement === l.emplacement).slice(0, Number(l.quantite));
+      return {
+        ...l,
+        // niveau de chaque bobine de la place (null : pas noté)
+        niveauxBobines: Array.from({ length: Number(l.quantite) }, (_, k) => (ici[k]?.niveau == null ? null : Number(ici[k].niveau))),
+      };
+    });
+    // une ligne par bobine (2026-12-23) : référence, emplacement, lot, niveau
+    const detailWip = surWip
+      .flatMap((l) => l.niveauxBobines.map((niveau) => ({ reference, emplacement: l.emplacement, lot: l.lot, niveau })))
+      .sort((a, b) => a.emplacement.localeCompare(b.emplacement) || String(a.lot).localeCompare(String(b.lot)) || (a.niveau ?? 9) - (b.niveau ?? 9));
     res.json({
       reference,
       famille: article?.famille ?? lignes[0]?.type ?? null,
       mp: cumul(avec.filter((l) => !estPlaceWip(l.emplacement))),
       // bobines rangées sur les places WIP P1 dans l'application (pour information)
-      wip_application: cumul(avec.filter((l) => estPlaceWip(l.emplacement))),
+      wip_application: cumul(surWip),
+      wip_detail: detailWip,
       wip_p1: {
         quantite: wip.quantite,
         disponible: wip.disponible,
@@ -427,7 +446,7 @@ router.get('/verification', async (req, res, next) => {
       // bobines WIP P1 (niveau 0 des blocs E à G) ; cosses inventoriées dans les cartons du niveau 1 des blocs A, B et F
       if (typePlace === 'bobine_wip') return l.type !== 'bobine';
       if (typePlace === 'carton_cosse') return l.type !== 'cosse';
-      return typePlace !== R.typeAttendu(l);
+      return !R.accepteFamille(l.emplacement, R.typeAttendu(l));
     });
     ajouter(
       'emplacements', 'Emplacements et niveaux',

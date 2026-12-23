@@ -3,9 +3,9 @@ const jwt = require('jsonwebtoken');
 // Rôles de l'application (le rôle « planificateur » a été supprimé le 2026-11-12).
 // Filiste (migration 048) : la production, sur le mobile seulement ; il demande du matériel au magasin, rien d'autre.
 // Gestion de stock (migration 052) : compte séparé, mobile seulement, pour mettre le stock réel dans l'application.
-// Inventaire (migration 054) : web (page Inventaire) et mobile (comptage des bobines), rien d'autre.
+// Inventaire (migration 054) : supprimé de l'application le 2026-12-23 (ses comptes ne peuvent plus se connecter ; données gardées).
 // Correction des tickets (migration 059) : web et mobile, page « Correction des tickets » seulement.
-const ROLES = ['admin', 'chef_magasin', 'magasinier', 'filiste', 'gestion_stock', 'inventaire', 'correction_tickets'];
+const ROLES = ['admin', 'chef_magasin', 'magasinier', 'filiste', 'gestion_stock', 'correction_tickets'];
 const MESSAGE_ROLE_SUPPRIME = "Ce rôle n'existe plus dans l'application : demandez à l'administrateur de changer votre rôle.";
 
 // Vérifie le jeton JWT envoyé dans l'en-tête Authorization: Bearer <token>
@@ -42,7 +42,7 @@ function estGestionnaire(utilisateur) {
 
 // Rôles qui travaillent au magasin (stock, imports, exports, mobile…)
 const ROLES_MAGASIN = ['admin', 'chef_magasin', 'magasinier'];
-const LIBELLES = { admin: "l'administrateur", chef_magasin: 'au chef de magasin', magasinier: 'au magasinier', filiste: 'au filiste', gestion_stock: 'à la gestion de stock', inventaire: "à l'inventaire", correction_tickets: 'à la correction des tickets' };
+const LIBELLES = { admin: "l'administrateur", chef_magasin: 'au chef de magasin', magasinier: 'au magasinier', filiste: 'au filiste', gestion_stock: 'à la gestion de stock', correction_tickets: 'à la correction des tickets' };
 
 // Réserve une route à certains rôles (à placer après verifierToken)
 function exigerRole(...roles) {

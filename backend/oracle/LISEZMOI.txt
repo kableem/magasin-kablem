@@ -8,13 +8,13 @@ Pour actualiser : ouvrir le fichier sur le réseau de l'entreprise, actualiser l
 enregistrer, puis remplacer le fichier de ce dossier. L'application relit le fichier dès qu'il change :
 pas besoin de redémarrer le serveur.
 
-Page web « Gestion de stock », cadre « Situation d'une référence » : 02_MP (le magasin, d'après l'application)
+Page web « Export », bouton « Situation d'une référence » : 02_MP (le magasin, d'après l'application)
 et 02_WIP_P1 (d'après ce fichier), avec la date du fichier.
 
 Ces fichiers ne sont jamais envoyés sur GitHub (backend/.gitignore).
 Autre emplacement possible : ORACLE_WIP_P1=chemin du fichier dans backend/.env.
 
-Bouton « Actualiser depuis Oracle » (page Gestion de stock) : le serveur vérifie qu'Oracle répond (connexion ODBC
+Bouton « Actualiser depuis Oracle » (page Export) : le serveur vérifie qu'Oracle répond (connexion ODBC
 KABLEM_PROD, 20 s), puis Excel actualise le fichier (requête Power Query « KABLEM_MSI_MSE_MMT_V ») ; le fichier n'est
 remplacé que si tout a réussi. Il faut : le serveur sur le réseau de l'entreprise, Excel installé, la connexion ODBC
 KABLEM_PROD et ses identifiants Oracle enregistrés dans Excel (une première actualisation à la main sur le serveur).
