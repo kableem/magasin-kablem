@@ -39,7 +39,7 @@ import {
   placeDisponible,
 } from '../emplacements/plan-magasin';
 
-// Type de place attendu : une palette de cartons de cosses va au niveau 1 des blocs A, B et F, pas avec les cosses séparées
+// Type de place attendu : une palette de cartons de cosses va sur les places de cartons de cosses, pas avec les cosses séparées
 const typeAttendu = (l: { type: string; palette_cosses_id?: number | null }) =>
   (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type) as 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur';
 
@@ -113,7 +113,7 @@ export class Stock implements OnInit {
   });
 
   // Emplacements où la ligne peut aller : niveau prévu pour son type
-  // (bobines : 0, cosses séparées : 1-2 des blocs C, D, E, G, palettes de cartons de cosses : 1 des blocs A, B, F,
+  // (bobines : 0, cosses séparées : 1-2 des blocs D et E, palettes de cartons de cosses : 1 des blocs A, B, C et F, mixte : 1, 2 et 4 des blocs G et H,
   // connecteurs : 3-4) et place sur la palette
   // (1 grande bobine, 2 moyennes ou 6 petites de même taille ; une palette de cartons de cosses : un emplacement vide)
   readonly emplacementsLibres = computed(() => {
@@ -128,7 +128,7 @@ export class Stock implements OnInit {
         ? placeConnecteur(ligne, occ)
         : placeDisponible(ligne, occupants.get(code) ?? []);
     };
-    // Du plus proche au plus loin de la porte, puis les places mixtes du bloc H, puis la zone tampon
+    // Du plus proche au plus loin de la porte, puis les places mixtes des blocs G et H, puis la zone tampon
     return [
       ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === typeAttendu(ligne) && accepte(e.code, e.niveau)).map(
         (e) => e.code

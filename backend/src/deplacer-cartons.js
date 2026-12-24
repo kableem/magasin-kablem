@@ -1,7 +1,7 @@
 // « Ranger le magasin » : déplacer des cartons de cosses (décision du 2026-11-12).
 // Le magasinier fait ce qu'il veut avec les cartons neufs du haut : il scanne l'étiquette d'un ou de plusieurs
 // cartons (où qu'ils soient), puis UNE fois l'emplacement d'arrivée :
-//   - cartons de cosses : niveau 1 des blocs A, B et F (2026-12-09) ; cartons de connecteurs : en haut (niveaux 3-4,
+//   - cartons de cosses : niveau 1 des blocs A, B, C et F (2026-12-24) ; cartons de connecteurs : en haut (niveaux 3-4,
 //     4-5 du bloc E) ; ou en zone tampon ; jamais aux places des cosses séparées ;
 //   - une palette de cartons déjà posée là : les cartons s'y ajoutent (références, lots, imports mélangés acceptés,
 //     sans limite) ; un emplacement vide : les cartons forment une nouvelle palette (n° suivant de l'import) ;
@@ -137,10 +137,10 @@ async function arriveePourCartons(connexion, vers, famille = 'cosse') {
   // rangement libre (page Règles) : les cartons vont où le magasinier veut (emplacement vide ou leur palette)
   const libre = (await rangementLibre(connexion)).includes(attendu);
   if (!libre && !R.estTampon(vers) && !R.accepteFamille(vers, attendu)) {
-    const quoi = { cosse: 'c\'est une place de cosses séparées', carton_cosse: 'le niveau 1 des blocs A, B et F est réservé aux cartons de cosses',
+    const quoi = { cosse: 'c\'est une place de cosses séparées', carton_cosse: 'cette place est réservée aux cartons de cosses',
       connecteur: 'c\'est une place de connecteurs', bloque: `${vers} est bloqué` }[typeVers] ?? 'c\'est un emplacement de bobines';
     const ou = famille === 'connecteur' ? 'Un carton de connecteurs se range en haut (niveaux 3 et 4, 4 et 5 du bloc E)'
-      : 'Un carton de cosses se range au niveau 1 des blocs A, B et F';
+      : 'Un carton de cosses se range au niveau 1 des blocs A, B, C et F, ou aux blocs G et H';
     return { refus: `${ou} ou en zone tampon, pas en ${vers} : ${quoi}.` };
   }
   const ici = (await occupation(connexion, true)).filter((l) => l.emplacement === vers && Number(l.quantite) > 0);

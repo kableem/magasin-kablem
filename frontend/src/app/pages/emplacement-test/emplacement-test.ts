@@ -32,6 +32,7 @@ import {
   typeDuNiveau,
   horsZone,
   BLOCS_CARTONS_COSSES,
+  BLOCS_MIXTES,
   BLOCS,
   TOUS_LES_EMPLACEMENTS,
   NUMEROS_MAGASIN,
@@ -121,6 +122,7 @@ export class EmplacementTest implements OnInit {
 
   niveauImpose(bloc: string, niveau: number): boolean {
     const type = this.typeNiveau(bloc, niveau);
+    if (type === 'mixte') return true;
     return type === 'bobine' || !this.rangementLibre().includes(type); // bobines : zone standard toujours
   }
 
@@ -441,14 +443,16 @@ export class EmplacementTest implements OnInit {
     );
   }
 
-  // Type rangé à ce niveau du bloc (le bloc E a aussi des cosses au niveau 3 ; niveau 1 de A, B, F : cartons de cosses)
-  typeNiveau(bloc: string, niveau: number): 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur' {
-    if (niveau === 1 && BLOCS_CARTONS_COSSES.includes(bloc)) return 'carton_cosse';
-    return BLOCS.find((b) => b.lettre === bloc)?.niveauxCosses.includes(niveau) ? 'cosse' : typeDuNiveau(niveau);
+  // Type rangé à ce niveau du bloc (le bloc E a aussi des cosses au niveau 3) ; niveaux de cosses des blocs A, B, C, F :
+  // cartons de cosses (cosses séparées : blocs D et E seulement) ; niveaux 1, 2 et 4 des blocs G et H : mixtes (2026-12-24)
+  typeNiveau(bloc: string, niveau: number): 'bobine' | 'cosse' | 'carton_cosse' | 'connecteur' | 'mixte' {
+    if (niveau > 0 && BLOCS_MIXTES.includes(bloc)) return 'mixte';
+    if (!BLOCS.find((b) => b.lettre === bloc)?.niveauxCosses.includes(niveau)) return typeDuNiveau(niveau) === 'cosse' ? 'connecteur' : typeDuNiveau(niveau);
+    return BLOCS_CARTONS_COSSES.includes(bloc) ? 'carton_cosse' : 'cosse';
   }
 
   libelleNiveau(niveau: number, bloc: string): string {
-    const usage = { bobine: 'bobines', cosse: 'cosses séparées', carton_cosse: 'cartons de cosses', connecteur: 'connecteurs' }[this.typeNiveau(bloc, niveau)];
+    const usage = { bobine: 'bobines', cosse: 'cosses séparées', carton_cosse: 'cartons de cosses', connecteur: 'connecteurs', mixte: 'mixte (cosses, cartons de cosses, connecteurs)' }[this.typeNiveau(bloc, niveau)];
     return `${niveau === 0 ? 'Niveau 0 (sol)' : `Niveau ${niveau}`} · ${usage}${this.niveauImpose(bloc, niveau) ? '' : ' (rangement libre : pas imposé)'}`;
   }
 

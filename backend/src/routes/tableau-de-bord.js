@@ -17,11 +17,11 @@ const SEUIL_CRITIQUE = 0.9; // 90 % : critique
 
 const ZONES = [
   { cle: 'bobines', type: 'bobine', libelle: 'Bobines', detail: 'Niveau 0, blocs A à D et H', niveaux: [0] },
-  { cle: 'cosses', type: 'cosse', libelle: 'Cosses séparées', detail: 'Niveaux 1 et 2 des blocs C, D, E, G (et 3 du bloc E)', niveaux: [1, 2, 3] },
-  { cle: 'cartons_cosses', type: 'carton_cosse', libelle: 'Cartons de cosses', detail: 'Niveau 1 des blocs A, B et F', niveaux: [1] },
+  { cle: 'cosses', type: 'cosse', libelle: 'Cosses séparées', detail: 'Niveaux 1 et 2 des blocs D et E (et 3 du bloc E)', niveaux: [1, 2, 3] },
+  { cle: 'cartons_cosses', type: 'carton_cosse', libelle: 'Cartons de cosses', detail: 'Niveau 1 des blocs A, B, C et F', niveaux: [1] },
   { cle: 'connecteurs', type: 'connecteur', libelle: 'Connecteurs', detail: 'Niveaux 3 et 4 (4 et 5 du bloc E)', niveaux: [3, 4, 5] },
-  // bloc H (2026-12-23) : places mixtes (cosses, cartons de cosses ou connecteurs), comptées à part
-  { cle: 'mixtes', type: 'mixte', libelle: 'Bloc H (mixte)', detail: 'Niveaux 1, 2 et 4 du bloc H : cosses, cartons de cosses, connecteurs', niveaux: [1, 2, 4] },
+  // blocs G et H (2026-12-23/24) : places mixtes (cosses, cartons de cosses ou connecteurs), comptées à part
+  { cle: 'mixtes', type: 'mixte', libelle: 'Blocs G et H (mixte)', detail: 'Niveaux 1, 2 et 4 des blocs G et H : cosses, cartons de cosses, connecteurs', niveaux: [1, 2, 4] },
 ];
 
 // Taux de remplissage d'une palette (0 à 1) : nombre de produits / capacité ;
@@ -65,7 +65,7 @@ router.get('/', async (req, res, next) => {
     const remplissage = ZONES.map((z) => ({
       ...z,
       // par type de place : bobines = blocs A à D et H (niveau 0 des blocs E à G = bobines WIP P1), places bloquées exclues,
-      // bloc E : le niveau 3 compte avec les cosses séparées ; places mixtes du bloc H : leur propre ligne
+      // bloc E : le niveau 3 compte avec les cosses séparées ; places mixtes des blocs G et H : leur propre ligne
       ...resumer(z.type === 'mixte' ? R.emplacementsMixtes() : R.emplacementsDuType(z.type).filter((c) => R.typeEmplacement(c) !== 'mixte'), parPlace),
     }));
     const tampon = {

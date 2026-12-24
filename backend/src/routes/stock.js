@@ -443,7 +443,7 @@ router.get('/verification', async (req, res, next) => {
       if (sansZone(libres, l)) return false;
       const typePlace = l.emplacement && R.typeEmplacement(l.emplacement);
       if (!typePlace || typePlace === 'bloque') return Boolean(typePlace);
-      // bobines WIP P1 (niveau 0 des blocs E à G) ; cosses inventoriées dans les cartons du niveau 1 des blocs A, B et F
+      // bobines WIP P1 (niveau 0 des blocs E à G) ; cosses inventoriées dans les cartons (places de cartons de cosses)
       if (typePlace === 'bobine_wip') return l.type !== 'bobine';
       if (typePlace === 'carton_cosse') return l.type !== 'cosse';
       return !R.accepteFamille(l.emplacement, R.typeAttendu(l));

@@ -6,7 +6,7 @@
 // Règles :
 //   - 5 familles sont importées : bobines (niveau 0 des blocs A à D et H), bobines WIP (niveau 0 des blocs E à G,
 //     « 02_WIP_P1_0600 » = 0600), cosses, cartons de cosses et connecteurs (ajoutés le 2026-12-15, même contrôle).
-//     Le reste (places mixtes du bloc H, places bloquées, MAG EXPORT…) est ignoré et listé ;
+//     Le reste (places mixtes des blocs G et H, places bloquées, MAG EXPORT…) est ignoré et listé ;
 //   - nombre de produits = qta ÷ stdpack (10000 ÷ 5000 = 2 cosses). Un reste : à corriger. qta 0 ou vide : ignorée ;
 //   - le lot douteux (date, heure, QR collé, référence, trop court) : à corriger à la main ;
 //   - date de réception = colonne « data » ; vide, année seule ou dans le futur : à corriger ;
@@ -24,7 +24,7 @@ const FAMILLE_DU_TYPE = { bobine: 'bobine', bobine_wip: 'bobine_wip', cosse: 'co
 // Famille du catalogue Articles attendue pour chaque famille d'emplacement
 const ARTICLE_ATTENDU = { bobine: 'bobine', bobine_wip: 'bobine', cosse: 'cosse', carton_cosse: 'cosse', connecteur: 'connecteur' };
 const LIBELLE_FAMILLE = { bobine: 'bobines', bobine_wip: 'bobines WIP', cosse: 'cosses', carton_cosse: 'cartons de cosses', connecteur: 'connecteurs' };
-const LIBELLE_TYPE = { bloque: 'emplacement bloqué (place interdite)', mixte: 'place mixte du bloc H : rangez ces produits avec le mobile' };
+const LIBELLE_TYPE = { bloque: 'emplacement bloqué (place interdite)', mixte: 'place mixte (blocs G et H) : rangez ces produits avec le mobile' };
 
 // Colonnes de la feuille, trouvées par leur en-tête
 const COLONNES = {

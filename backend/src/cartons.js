@@ -127,7 +127,7 @@ async function nouvelleDateEtiquette(connexion) {
 
 // Emplacement entièrement vide pour une palette de cosses (cartons et cosses séparées), le plus proche de la porte ;
 // sinon une place tampon vide ; null s'il n'y en a aucun. occupation : stock + places réservées.
-// Emplacement vide pour une palette de cartons : cosses → niveau 1 des blocs A, B et F (réservé à elles) ;
+// Emplacement vide pour une palette de cartons : cosses → niveau 1 des blocs A, B, C et F (réservé à elles) ;
 // connecteurs → en haut, le niveau 3 d'abord, puis l'élévateur ; sinon la zone tampon
 function emplacementPourCarton(occupation, capaciteTampon, famille = 'cosse') {
   const pris = new Set(occupation.filter((l) => l.emplacement && Number(l.quantite) > 0).map((l) => l.emplacement));

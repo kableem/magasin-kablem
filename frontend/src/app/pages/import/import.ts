@@ -543,7 +543,7 @@ export class Import implements OnInit, OnDestroy {
   choixEmplacements(p: PlacementPropose): string[] {
     return [
       ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === p.produit.type).map((e) => e.code),
-      // places mixtes du bloc H (cosses, cartons de cosses, connecteurs) après les places habituelles
+      // places mixtes des blocs G et H (cosses, cartons de cosses, connecteurs) après les places habituelles
       ...EMPLACEMENTS_PAR_PROXIMITE.filter((e) => typeEmplacement(e) === 'mixte' && accepteFamille(e, p.produit.type ?? '')).map((e) => e.code),
       ...placesTampon(this.capaciteTampon()),
     ];

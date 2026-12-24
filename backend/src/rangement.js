@@ -29,22 +29,22 @@
 const { TOUS, lireCode, typeEmplacement, EMPLACEMENTS_BLOQUES, estPlaceWip, accepteFamille, FAMILLES_MIXTES } = require('./plan');
 
 // Niveaux de chaque type (bloc E : le niveau 3 est aussi pour les cosses)
-// carton_cosse : palettes de cartons de cosses, niveau 1 des blocs A, B et F seulement (décision du 2026-12-09)
+// cosses séparées : blocs D et E seulement ; carton_cosse : niveau 1 des blocs A, B, C et F (2026-12-24)
 const NIVEAUX_PAR_TYPE = { bobine: [0], cosse: [1, 2, 3], carton_cosse: [1], connecteur: [3, 4, 5] }; // 5 : bloc E seulement
 const LIBELLE_NIVEAUX = {
   bobine: 'niveau 0',
-  cosse: 'niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E), ou bloc H',
-  carton_cosse: 'niveau 1 des blocs A, B et F, ou bloc H',
-  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E), ou bloc H',
+  cosse: 'niveaux 1 et 2 des blocs D et E (3 du bloc E, rangée A9 à A1 du bloc D au niveau 3), ou blocs G et H',
+  carton_cosse: 'niveau 1 des blocs A, B, C et F, ou blocs G et H',
+  connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E et de la façade A du bloc D), ou blocs G et H',
 };
 // Une palette de cartons de cosses se range en haut, avec les connecteurs ; une cosse séparée en bas
 const typeAttendu = (l) => (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type);
 // « se range au niveau 0 », « se range aux niveaux 1 et 2 »
 const AU_NIVEAU = {
   bobine: 'au niveau 0',
-  cosse: 'aux niveaux 1 et 2 des blocs C, D, E et G (et 3 du bloc E), ou au bloc H',
-  carton_cosse: 'au niveau 1 des blocs A, B et F, ou au bloc H',
-  connecteur: 'aux niveaux 3 et 4 (4 et 5 du bloc E), ou au bloc H',
+  cosse: 'aux niveaux 1 et 2 des blocs D et E (3 du bloc E, rangée A9 à A1 du bloc D au niveau 3), ou aux blocs G et H',
+  carton_cosse: 'au niveau 1 des blocs A, B, C et F, ou aux blocs G et H',
+  connecteur: 'aux niveaux 3 et 4 (4 et 5 du bloc E et de la façade A du bloc D), ou aux blocs G et H',
 };
 const BOBINES_PAR_PALETTE = { grande: 1, moyenne: 2, petite: 6 };
 const COSSES_PAR_PALETTE = 10; // cosses plates
@@ -119,7 +119,7 @@ function emplacementsCosses() {
   );
 }
 
-// Places mixtes du bloc H (2026-12-23, niveaux 1, 2 et 4) : cosses, cartons de cosses ou connecteurs ; prises en dernier,
+// Places mixtes des blocs G et H (2026-12-23/24, niveaux 1, 2 et 4) : cosses, cartons de cosses ou connecteurs ; prises en dernier,
 // du niveau le plus bas au plus haut, puis de la plus proche à la plus loin de la porte
 function emplacementsMixtes() {
   return TOUS.filter((c) => typeEmplacement(c) === 'mixte').sort((a, b) => a[1] - b[1] || distance(a) - distance(b) || a.localeCompare(b));
@@ -127,12 +127,12 @@ function emplacementsMixtes() {
 const mixtesPour = (type) => (FAMILLES_MIXTES.includes(type) ? emplacementsMixtes() : []);
 
 // Niveaux du haut (connecteurs et palettes de connecteurs) : le niveau 3 d'abord, puis l'élévateur (4, et 5 du bloc E),
-// puis les places mixtes du bloc H
+// puis les places mixtes des blocs G et H
 function emplacementsHaut() {
   return [...emplacementsParProximite(3, 'connecteur'), ...emplacementsParProximite(4, 'connecteur'), ...emplacementsParProximite(5, 'connecteur'), ...emplacementsMixtes()];
 }
 
-// Emplacements d'un type de produit, dans l'ordre où on les remplit (places mixtes du bloc H à la fin)
+// Emplacements d'un type de produit, dans l'ordre où on les remplit (places mixtes des blocs G et H à la fin)
 function emplacementsDuType(type) {
   return [...emplacementsDuTypeSeul(type), ...mixtesPour(type)];
 }
@@ -264,7 +264,7 @@ function chercherEnRayon(unite, contenu, candidats) {
 // capaciteTampon = 0 : pas de zone tampon (l'unité reste sans place si le rayonnage est plein).
 function choisirEmplacement(unite, contenu, capaciteTampon) {
   // Connecteurs : niveau 3 d'abord ; le niveau 4 (élévateur) seulement s'il ne reste rien au niveau 3.
-  // Cosses, cartons de cosses, connecteurs : les places mixtes du bloc H en dernier recours (2026-12-23)
+  // Cosses, cartons de cosses, connecteurs : les places mixtes des blocs G et H en dernier recours (2026-12-23)
   const type = typeAttendu(unite);
   const passes = [
     ...(type === 'connecteur'

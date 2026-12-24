@@ -3,6 +3,7 @@
 [data-type='cosse'] { --type: var(--bleu); --type-fond: #e6f1fb; }
 [data-type='connecteur'] { --type: var(--bleu-logo); --type-fond: #eceef8; }
 [data-type='carton_cosse'] { --type: #8a5a1c; --type-fond: #f6ead8; }
+[data-type='mixte'] { --type: #5b6b2f; --type-fond: #eef2e0; }
 
 .page-entete a.btn { text-decoration: none; }
 
