@@ -2,6 +2,7 @@ import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { EmplPipe } from '../emplacements/empl.pipe';
+import { nomEmplacement } from '../emplacements/plan-magasin';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FiltresJournal, LigneJournal, RESULTATS_ALERTE, ReceptionService, ResumeJournal } from '../../services/reception';
 import { ToastService } from '../../services/toast';
@@ -129,6 +130,7 @@ export class Journal implements OnInit, OnDestroy {
     if (l.controle === 'export') return l.destination ? `Sortie → ${l.destination}` : 'Sortie';
     // Ranger le magasin : départ → arrivée scannés
     if (l.controle === 'ranger') return [l.emplacement_prevu, l.emplacement_scanne].filter(Boolean).join(' → ');
+    if (l.controle === 'non_conforme') return [l.emplacement_prevu, l.emplacement_scanne].filter(Boolean).map((c) => nomEmplacement(c)).join(' → ');
     return '';
   }
 }

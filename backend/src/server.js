@@ -99,6 +99,8 @@ app.use('/api/mobile/correction-tickets', verifierToken, exigerRole('correction_
 app.use('/api/correction-tickets', verifierToken, exigerRole('correction_tickets', 'admin', 'chef_magasin'), require('./routes/correction-tickets').web);
 // Retour WIP P1 (migration 053) : bobines revenues de la production
 app.use('/api/mobile/wip', verifierToken, exigerMagasin(), mobileWipRoutes);
+// produits non conformes (migration 061) : attente contrôle MP, zone rouge, magasin export
+app.use('/api/mobile/non-conforme', verifierToken, exigerMagasin(), require('./routes/mobile-non-conforme'));
 app.use('/api/mobile/gestion-stock', verifierToken, exigerRole('gestion_stock', 'admin'), mobileGestionStockRoutes);
 app.use('/api/journal', verifierToken, exigerGestionnaire(), journalRoutes);
 // Identification : code fournisseur → code Kablem (tous les comptes du magasin)

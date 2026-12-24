@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { IonContent, IonIcon, ViewWillEnter } from '@ionic/angular/standalone';
 import { addIcons } from 'ionicons';
-import { arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, sparklesOutline, flash, layersOutline, refreshCircleOutline, clipboardOutline, createOutline } from 'ionicons/icons';
+import { arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, sparklesOutline, flash, layersOutline, refreshCircleOutline, clipboardOutline, createOutline, warningOutline } from 'ionicons/icons';
 import { AuthService } from '../../services/auth.service';
 import { ControlesService } from '../../services/controles.service';
 import { DemandesService } from '../../services/demandes.service';
@@ -86,6 +86,15 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
           </span>
           <ion-icon class="fleche" name="chevron-forward"></ion-icon>
         </a>
+        <a class="carte nc k-apparait" routerLink="/non-conforme" style="animation-delay: 145ms">
+          <span class="bulle"><ion-icon name="warning-outline"></ion-icon></span>
+          <span class="texte">
+            <strong>Produit non conforme</strong>
+            <small>Contrôle MP, zone rouge, magasin export</small>
+            <span class="etapes"><i>Produit</i><i>Zone</i><i>Retour au magasin</i></span>
+          </span>
+          <ion-icon class="fleche" name="chevron-forward"></ion-icon>
+        </a>
         @if (gestionnaire()) {
           <a class="carte ranger k-apparait" routerLink="/gestion-stock" style="animation-delay: 150ms">
             <span class="bulle"><ion-icon name="layers-outline"></ion-icon></span>
@@ -154,6 +163,7 @@ import { ControleResume, LIBELLES_ROLES } from '../../services/modeles';
     .ranger { min-height: 104px; color: var(--k-nuit); background: var(--k-vert-clair); border: 1px solid #bfe6cf; }
     .ranger .bulle { color: #fff; background: var(--k-vert); }
     .wip .bulle { color: #fff; background: #c77a12; }
+    .nc .bulle { color: #fff; background: var(--k-degrade-rouge); }
     .correction .bulle { color: #fff; background: #c26a00; }
     .ranger .texte strong { font-size: 23px; }
     .ranger .etapes i { color: var(--k-vert); background: var(--k-surface); }
@@ -186,7 +196,7 @@ export class MenuPage implements ViewWillEnter {
   readonly nbAlertes = computed(() => this.duJour().filter((c) => c.couleur !== 'vert').length);
 
   constructor() {
-    addIcons({ sparklesOutline, arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, flash, layersOutline, refreshCircleOutline, clipboardOutline, createOutline });
+    addIcons({ sparklesOutline, arrowDown, arrowUp, chevronForward, logOutOutline, cloudOfflineOutline, flash, layersOutline, refreshCircleOutline, clipboardOutline, createOutline, warningOutline });
     window.addEventListener('online', () => this.enLigne.set(true));
     window.addEventListener('offline', () => this.enLigne.set(false));
   }

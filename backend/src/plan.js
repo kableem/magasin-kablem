@@ -175,9 +175,19 @@ function codeDuNumero(texte) {
   return CODE_DU_NUMERO.get(t) ?? null;
 }
 
+// Produits non conformes (migration 061) : 3 zones hors rayonnages, après les blocs. Un produit posé dans une zone reste
+// dans la gestion de stock (son emplacement est le code de la zone) mais il est bloqué pour toutes les sorties.
+const ZONES_NC = [
+  { code: 'NC-CQ', nom: 'Attente contrôle MP', court: 'Contrôle MP' },
+  { code: 'NC-ROUGE', nom: 'Zone rouge', court: 'Zone rouge' },
+  { code: 'NC-EXPORT', nom: 'Magasin export', court: 'Magasin export' },
+];
+const NOM_ZONE_NC = new Map(ZONES_NC.map((z) => [z.code, z.nom]));
+const estZoneNc = (code) => NOM_ZONE_NC.has(code);
+
 // Nom d'un emplacement pour les messages : « 0012 (A110) », ou le code seul s'il n'a pas de numéro
 function nomEmplacement(code) {
-  const numero = NUMERO_DU_CODE.get(code);
+  const numero = NUMERO_DU_CODE.get(code) ?? NOM_ZONE_NC.get(code);
   return numero ?? code;
 }
 
@@ -188,5 +198,5 @@ const avecNumeros = (texte) => String(texte ?? '').replace(/\b[A-H][0-5]\d{2}\b/
 module.exports = {
   BLOCS, NIVEAUX, niveauxDe, ALLEE, TOUS, codeEmplacement, lireCode, typeEmplacement, BLOCS_BOBINES, BLOCS_WIP, BLOCS_MIXTES, FAMILLES_MIXTES, BLOCS_CARTONS_COSSES, accepteFamille,
   EMPLACEMENTS_BLOQUES, estPlaceWip,
-  NUMERO_DU_CODE, codeDuNumero, nomEmplacement, avecNumeros,
+  NUMERO_DU_CODE, codeDuNumero, nomEmplacement, avecNumeros, ZONES_NC, estZoneNc,
 };

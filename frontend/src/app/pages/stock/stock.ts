@@ -30,9 +30,10 @@ import {
   typeEmplacement,
   accepteFamille,
   raisonBlocage,
-  NUMEROS_MAGASIN,
   TOUS_LES_EMPLACEMENTS,
   estTampon,
+  estZoneNc,
+  nomEmplacement,
   placesTampon,
   capacitePalette,
   placeConnecteur,
@@ -142,9 +143,11 @@ export class Stock implements OnInit {
 
   readonly capacite = capacitePalette;
   readonly estTampon = estTampon;
-  // Comme la page Emplacements : le numéro du magasin (0012) quand l'étiquette en a un, sinon le code
+  // produit non conforme (migration 061) : dans une zone (attente contrôle MP, zone rouge, magasin export)
+  readonly estZoneNc = estZoneNc;
+  // Comme la page Emplacements : le numéro du magasin (0012) quand l'étiquette en a un, le nom de la zone non conforme, sinon le code
   nom(code: string | null | undefined): string {
-    return code ? NUMEROS_MAGASIN.get(code) ?? code : '';
+    return nomEmplacement(code);
   }
   capaciteTampon = signal(20);
   readonly rang = RANG_PROXIMITE;

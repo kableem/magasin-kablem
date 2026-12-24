@@ -3,7 +3,7 @@ const db = require('../db');
 const R = require('../rangement');
 const { lignesEnStock, placesReservees } = require('./stock');
 const { parametresRangement, delaiReclamation } = require('../parametres');
-const { avecNumeros } = require('../plan');
+const { avecNumeros, ZONES_NC, estZoneNc } = require('../plan');
 const { DUREE_MAX_MINUTES } = require('../reservations');
 
 // « 35 min », « 2 h 05 »
@@ -76,6 +76,8 @@ router.get('/', async (req, res, next) => {
     tampon.taux = capaciteTampon ? Math.round((1000 * tampon.places_occupees) / capaciteTampon) / 10 : 0;
     remplissage.push(tampon);
     const sansEmplacement = stock.filter((l) => !l.emplacement).reduce((s, l) => s + l.quantite, 0);
+    // produits non conformes (migration 061) : par zone, bloqués pour les sorties
+    const nonConformes = ZONES_NC.map((z) => ({ code: z.code, nom: z.nom, produits: stock.filter((l) => l.emplacement === z.code).reduce((s, l) => s + Number(l.quantite), 0) }));
 
     // ---------- Imports en attente : bloqués faute de place ? ----------
     const [enAttente] = await db.query(
@@ -90,7 +92,7 @@ router.get('/', async (req, res, next) => {
        JOIN imports i ON i.id = r.import_id AND i.statut = 'en_attente'
        LEFT JOIN reclamations rc ON rc.reception_id = r.id`
     );
-    const enPlace = [...stock.filter((l) => l.emplacement), ...(await placesReservees())];
+    const enPlace = [...stock.filter((l) => l.emplacement && !estZoneNc(l.emplacement)), ...(await placesReservees())];
     const importsAttente = enAttente.map((i) => {
       const produits = produitsAttente
         .filter((p) => p.import_id === i.id && p.quantite > 0)
@@ -151,6 +153,11 @@ router.get('/', async (req, res, next) => {
     const enRetard = Number(suivi.en_retard ?? 0);
     if (enRetard) {
       alertes.push({ niveau: 'attention', message: `${enRetard} réclamation(s) non réglée(s) depuis plus de ${delai} jours`, lien: '/reclamations' });
+    }
+    const nbNonConformes = nonConformes.reduce((t, z) => t + z.produits, 0);
+    if (nbNonConformes) {
+      const detail = nonConformes.filter((z) => z.produits).map((z) => `${z.produits} en ${z.nom.toLowerCase()}`).join(', ');
+      alertes.push({ niveau: 'attention', message: `${nbNonConformes} produit(s) non conforme(s), bloqué(s) pour les sorties : ${detail}`, lien: '/emplacements' });
     }
     if (sansEmplacement) {
       alertes.push({ niveau: 'attention', message: `${sansEmplacement} produit(s) en stock sans emplacement`, lien: '/stock' });
@@ -221,6 +228,7 @@ router.get('/', async (req, res, next) => {
     res.json({
       remplissage,
       alertes,
+      non_conformes: nonConformes,
       imports_en_attente: importsAttente.length,
       activite: {
         aujourdhui: Object.fromEntries(Object.entries(aujourdhui).map(([k, v]) => [k, Number(v)])),

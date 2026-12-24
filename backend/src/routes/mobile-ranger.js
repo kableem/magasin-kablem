@@ -23,6 +23,10 @@ const C = require('../cartons');
 const P = require('../palettes-cosses');
 const K = require('../deplacer-cartons');
 const { rangementLibre, familleDe } = require('../regles');
+const { estZoneNc, nomEmplacement } = require('../plan');
+
+// Produit posé dans une zone non conforme (migration 061) : il ne bouge qu'avec « Produit non conforme »
+const messageNonConforme = (zone) => `Ce produit est non conforme (${nomEmplacement(zone)}) : il se déplace seulement avec « Produit non conforme ».`;
 
 const router = express.Router();
 const refus = (status, message) => Object.assign(new Error(message), { status });
@@ -128,6 +132,7 @@ router.get('/produit', async (req, res, next) => {
     const carton = await K.cartonDuQr(db, req.query.qr);
     if (carton) {
       if (carton.inconnu) return res.status(404).json({ message: 'Étiquette de carton inconnue.' });
+      if (estZoneNc(carton.emplacement)) return res.status(409).json({ message: messageNonConforme(carton.emplacement) });
       const etat = await K.etatCarton(db, carton);
       if (etat.refus) return res.status(409).json({ message: etat.refus });
       const [[p]] = await db.query(`${P.SELECT_PALETTE} WHERE p.id = ?`, [carton.palette_id]);
@@ -142,20 +147,23 @@ router.get('/produit', async (req, res, next) => {
     }
     const ticket = lireTicket(req.query.qr);
     if (!ticket) return res.status(400).json({ message: messageIllisible(req.query.qr) });
-    const [places] = await db.query(
+    const [toutes] = await db.query(
       `SELECT p.emplacement AS code, SUM(p.quantite) AS quantite, MIN(r.type) AS type, MIN(r.taille_bobine) AS taille_bobine, MIN(r.type_cosse) AS type_cosse
        FROM placements p JOIN receptions r ON r.id = p.reception_id
        WHERE UPPER(TRIM(r.reference)) = ? AND TRIM(r.lot) IN (?) AND p.quantite > 0 AND p.emplacement IS NOT NULL
        GROUP BY p.emplacement ORDER BY p.emplacement`,
       [ticket.reference, lotsDuTicket(ticket)]
     );
+    const connu = await placeDuColis(db, ticket.cle);
+    const places = toutes.filter((p) => !estZoneNc(p.code));
+    const enZone = connu && estZoneNc(connu.emplacement) ? connu.emplacement : !places.length ? toutes.find((p) => estZoneNc(p.code))?.code : null;
+    if (enZone) return res.status(409).json({ message: messageNonConforme(enZone) });
     if (!places.length) {
       return res.status(404).json({ message: `${ticket.reference} lot ${ticket.lot} n'est rangé à aucun emplacement : rien à déplacer.` });
     }
     if (await colisSorti(db, ticket.cle)) {
       return res.status(409).json({ message: `Le colis n° ${ticket.colis} de ${ticket.reference} est déjà sorti vers la production.` });
     }
-    const connu = await placeDuColis(db, ticket.cle);
     res.json({
       reference: ticket.reference, lot: ticket.lot, colis: ticket.colis, type: places[0].type, taille_bobine: places[0].taille_bobine, type_cosse: places[0].type_cosse,
       emplacements: places.map((p) => ({ code: p.code, quantite: Number(p.quantite) })),
@@ -201,6 +209,7 @@ router.post('/deplacer', operation('ranger', async (connexion, req) => {
   }
   // Colis dont l'application connaît la place : il ne part que de cette place
   const connu = await placeDuColis(connexion, ticket.cle);
+  if (connu && estZoneNc(connu.emplacement)) return refuser(connexion, req, { ...trajet, message: `${messageNonConforme(connu.emplacement)} Rien n'est enregistré.` });
   if (connu && connu.emplacement !== depuis) {
     return refuser(connexion, req, {
       ...trajet, message: `Le colis n° ${ticket.colis} est en ${connu.emplacement}, pas en ${depuis}. Rien n'est enregistré.`,
@@ -320,6 +329,7 @@ router.post('/cartons', operation('ranger', async (connexion, req) => {
       return refuser(connexion, req, { emplacement_scanne: vers, message: 'Des cartons de cosses et des cartons de connecteurs ne se posent jamais ensemble : déplacez-les séparément. Rien n\'est enregistré.' });
     }
     const base = { reference: k.reference, lot: k.lot, carton_id: k.id, ticket: k.cle ?? null, emplacement_scanne: vers, emplacements_prevus: [{ code: k.emplacement }] };
+    if (estZoneNc(k.emplacement)) return refuser(connexion, req, { ...base, message: `${messageNonConforme(k.emplacement)} Rien n'est enregistré.` });
     const etat = await K.etatCarton(connexion, k);
     if (etat.refus) return refuser(connexion, req, { ...base, message: `${etat.refus.replace(/\.$/, '')}. Rien n'est enregistré.` });
     if (k.emplacement === vers) return refuser(connexion, req, { ...base, message: `${K.nomCarton(k)} est déjà en ${vers} : scannez l'emplacement où vous posez les cartons. Rien n'est enregistré.` });
@@ -371,3 +381,5 @@ router.get('/mes-deplacements', async (req, res, next) => {
 });
 
 module.exports = router;
+// Partagé avec « Produit non conforme » (routes/mobile-non-conforme.js)
+module.exports.outils = { contenuDe, remplissage, placeDuColis, colisSorti, refusDestination, deplacer };

@@ -15,7 +15,7 @@ const { outils } = require('./mobile');
 const { COULEURS, TITRES, ALERTES } = outils;
 const router = express.Router();
 
-const CONTROLES = { reception: 'Réception', rangement: 'Rangement', export: 'Export', ranger: 'Ranger le magasin', correction: 'Correction (réception)' };
+const CONTROLES = { reception: 'Réception', rangement: 'Rangement', export: 'Export', ranger: 'Ranger le magasin', correction: 'Correction (réception)', non_conforme: 'Produit non conforme' };
 const ROLES = { admin: 'Administrateur', chef_magasin: 'Chef de magasin', magasinier: 'Magasinier', filiste: 'Filiste', gestion_stock: 'Gestion de stock', inventaire: 'Inventaire', correction_tickets: 'Correction des tickets' };
 const COULEUR_PDF = { vert: '#138a4b', orange: '#d97a00', rouge: '#d42020' };
 
@@ -108,6 +108,8 @@ const lieu = (l) => {
   if (l.controle === 'export') return `sortie → ${l.destination ?? ''}`;
   // Ranger le magasin : départ → arrivée scannés
   if (l.controle === 'ranger') return [l.emplacement_prevu, l.emplacement_scanne].filter(Boolean).join(' → ');
+  // produit non conforme : départ → zone (ou emplacement du magasin au retour)
+  if (l.controle === 'non_conforme') return [l.emplacement_prevu, l.emplacement_scanne].filter(Boolean).map(nomEmplacement).join(' → ');
   return '';
 };
 

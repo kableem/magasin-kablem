@@ -173,7 +173,10 @@ async function nouvellePalette(connexion, importId, vers, utilisateurId, famille
 }
 
 // Déplace les cartons (déjà contrôlés par etatCarton) vers l'arrivée. Renvoie le résumé du déplacement.
-async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId) {
+// historique : origine et motif des mouvements (« Ranger le magasin » par défaut ; produits non conformes : origine
+// non_conforme, sans motif, commentaire du magasinier ajouté).
+async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId, historique = {}) {
+  const { origine = 'regroupement', motif = 'regroupement', note = null } = historique;
   const famille = familleCarton(cartons[0].k);
   const palette = arrivee.palette ?? (await nouvellePalette(connexion, cartons[0].k.import_id, vers, utilisateurId, famille));
   const quittees = new Map(); // palette de départ → emplacement
@@ -194,9 +197,9 @@ async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId)
       );
       const x = cosses[0];
       mouvements.push({
-        origine: 'regroupement', ligne: { reception_id: receptionId, reference: x.reference, lot: x.lot, type: famille, taille_bobine: null },
-        quantite: n, depuis, vers, motif: 'regroupement', utilisateurId, colis: k.connecteur ? k.numero : null,
-        commentaire: k.connecteur ? `Carton de connecteurs → palette n° ${palette.numero}` : `${k.sachets ? 'Carton de sachets' : 'Carton'} n° ${k.numero} → palette n° ${palette.numero}`,
+        origine, ligne: { reception_id: receptionId, reference: x.reference, lot: x.lot, type: famille, taille_bobine: null },
+        quantite: n, depuis, vers, motif, utilisateurId, colis: k.connecteur ? k.numero : null,
+        commentaire: [k.connecteur ? `Carton de connecteurs → palette n° ${palette.numero}` : `${k.sachets ? 'Carton de sachets' : 'Carton'} n° ${k.numero} → palette n° ${palette.numero}`, note].filter(Boolean).join(' · ').slice(0, 255),
       });
     }
     if (k.connecteur) {
@@ -233,4 +236,4 @@ async function deplacerCartons(connexion, cartons, vers, arrivee, utilisateurId)
   return { palette, liberes, nbCosses, texte };
 }
 
-module.exports = { familleCarton, nomCarton, cartonDuQr, etatCarton, arriveePourCartons, deplacerCartons, sortieSurLeParcours };
+module.exports = { familleCarton, nomCarton, cartonDuQr, etatCarton, arriveePourCartons, deplacerCartons, sortieSurLeParcours, nouvellePalette };

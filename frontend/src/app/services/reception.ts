@@ -550,6 +550,11 @@ export class ReceptionService {
     return this.http.get<LigneStock[]>(`${this.api}/stock`);
   }
 
+  // Produits non conformes (migration 061) : les 3 zones et leurs produits
+  getNonConformes(): Observable<ZoneNonConforme[]> {
+    return this.http.get<ZoneNonConforme[]>(`${this.api}/stock/non-conformes`);
+  }
+
   // Le chef change l'emplacement imposé d'un colis pas encore rangé (motif obligatoire)
   changerAffectation(id: number, emplacement: string, motif: MotifChangement): Observable<{ id: number; colis: number; depuis: string; emplacement: string }> {
     return this.http.put<{ id: number; colis: number; depuis: string; emplacement: string }>(`${this.api}/imports/affectations/${id}`, {
@@ -738,7 +743,27 @@ export interface MotifChangement {
   motif: MotifDeplacement | '';
   commentaire: string;
 }
-export type OrigineMouvement = 'deplacement' | 'plan_import' | 'automatique' | 'regroupement' | 'inventaire' | 'suppression_import' | 'retour_wip';
+// Zone des produits non conformes (attente contrôle MP, zone rouge, magasin export) et ses produits
+export interface LigneNonConforme {
+  id: number;
+  reception_id: number;
+  reference: string;
+  lot: string;
+  type: TypeProduit;
+  taille_bobine: TailleBobine | null;
+  type_cosse: TypeCosse | null;
+  quantite: number;
+  pieces: number | null;
+  numero_livraison: string | null;
+  carton_numero: number | null;
+  depuis_le: string | null;
+  par: string | null;
+  venu_de: string | null;
+  commentaire: string | null;
+}
+export interface ZoneNonConforme { code: string; nom: string; court: string; produits: number; lignes: LigneNonConforme[] }
+
+export type OrigineMouvement = 'deplacement' | 'plan_import' | 'automatique' | 'regroupement' | 'inventaire' | 'suppression_import' | 'retour_wip' | 'non_conforme';
 export const ORIGINES_MOUVEMENT: Record<OrigineMouvement, string> = {
   deplacement: 'Déplacement',
   plan_import: "Plan d'import modifié",
@@ -747,6 +772,7 @@ export const ORIGINES_MOUVEMENT: Record<OrigineMouvement, string> = {
   automatique: 'Automatique',
   suppression_import: "Suppression d'un import",
   retour_wip: 'Retour WIP P1',
+  non_conforme: 'Produit non conforme',
 };
 
 // Suppression d'un import par l'administrateur : ce qui sera effacé
@@ -930,7 +956,7 @@ export interface FiltresJournal {
 
 export interface LigneJournal {
   id: number;
-  controle: 'reception' | 'rangement' | 'export' | 'ranger' | 'correction';
+  controle: 'reception' | 'rangement' | 'export' | 'ranger' | 'correction' | 'non_conforme';
   controle_libelle: string;
   resultat: string;
   titre: string;

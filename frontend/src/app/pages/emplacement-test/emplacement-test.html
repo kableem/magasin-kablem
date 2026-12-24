@@ -96,6 +96,13 @@
         Bloc {{ b.lettre }} <span>{{ compter(b.lettre) }}</span>
       </button>
     }
+    <!-- Produits non conformes : les 3 zones, après les blocs -->
+    @for (z of zonesNc(); track z.code) {
+      <button type="button" class="onglet-nc" [attr.data-zone]="z.code" [class.actif]="filtreBloc() === z.code" (click)="filtreBloc.set(z.code)"
+        [title]="z.nom + ' : produits non conformes, bloqués pour les sorties'">
+        {{ z.court }} <span>{{ z.produits }}</span>
+      </button>
+    }
   </div>
   <form class="recherche-code" (ngSubmit)="chercher()">
     <label class="recherche">
@@ -115,7 +122,44 @@
   }
 </section>
 
-@if (vue() === '3d') {
+@if (zoneChoisie(); as z) {
+  <!-- Zone des produits non conformes : ses produits (ils restent au stock, bloqués pour les sorties) -->
+  <section class="bloc zone-nc" [attr.data-zone]="z.code">
+    <header class="bloc-entete">
+      <span class="lettre lettre-nc">NC</span>
+      <div>
+        <h2>{{ z.nom }}</h2>
+        <small>
+          {{ z.produits }} produit(s) non conforme(s) · bloqués pour toutes les sorties, pas comptés dans 02_MP.
+          On les déplace avec « Produit non conforme » sur le mobile (autre zone, ou retour au magasin).
+        </small>
+      </div>
+    </header>
+    @if (z.lignes.length) {
+      <table class="table-nc">
+        <thead>
+          <tr><th>Référence</th><th>Lot</th><th>Produit</th><th class="nombre">Quantité</th><th>Depuis le</th><th>Par</th><th>Venu de</th><th>Motif</th></tr>
+        </thead>
+        <tbody>
+          @for (l of z.lignes; track l.id) {
+            <tr>
+              <td class="mono"><b>{{ l.reference }}</b></td>
+              <td class="mono">{{ l.lot }}</td>
+              <td>{{ libelleProduit(l) }}{{ l.carton_numero ? ' · carton n° ' + l.carton_numero : '' }}</td>
+              <td class="nombre">{{ l.quantite }}{{ l.pieces !== null ? ' (' + nombre(l.pieces) + ' pcs)' : '' }}</td>
+              <td>{{ l.depuis_le ? (l.depuis_le | date: 'dd/MM/yyyy HH:mm') : '' }}</td>
+              <td>{{ l.par ?? '' }}</td>
+              <td>{{ l.venu_de ?? '' }}</td>
+              <td>{{ l.commentaire ?? '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    } @else {
+      <p class="vide-nc">Aucun produit dans cette zone.</p>
+    }
+  </section>
+} @else if (vue() === '3d') {
   <!-- Le magasin en 3D -->
   <app-vue-3d
     [blocs]="blocs"

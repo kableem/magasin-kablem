@@ -288,11 +288,21 @@ export function codeDuNumero(texte: string | null | undefined): string | null {
   return CODE_DU_NUMERO.get(/^\d{1,4}$/.test(t) ? t.padStart(4, '0') : t) ?? null;
 }
 
+// Produits non conformes (migration 061) : 3 zones hors rayonnages, après les blocs. Un produit qui y est reste dans la
+// gestion de stock (son emplacement est la zone) mais il est bloqué pour toutes les sorties.
+export const ZONES_NC = [
+  { code: 'NC-CQ', nom: 'Attente contrôle MP', court: 'Contrôle MP' },
+  { code: 'NC-ROUGE', nom: 'Zone rouge', court: 'Zone rouge' },
+  { code: 'NC-EXPORT', nom: 'Magasin export', court: 'Magasin export' },
+] as const;
+const NOM_ZONE_NC = new Map<string, string>(ZONES_NC.map((z) => [z.code, z.nom]));
+export const estZoneNc = (code: string | null | undefined): boolean => !!code && NOM_ZONE_NC.has(code);
+
 // Nom d'un emplacement pour l'affichage : « 0012 (A110) », ou le code seul s'il n'a pas de numéro
 export function nomEmplacement(code: string | null | undefined): string {
   if (!code) return '';
   // seul le numéro de l'étiquette est affiché ; le code (« D100 ») reste interne à l'application
-  return NUMEROS_MAGASIN.get(code) ?? code;
+  return NUMEROS_MAGASIN.get(code) ?? NOM_ZONE_NC.get(code) ?? code;
 }
 
 // Capacité d'un emplacement (= 1 palette) : 1 grande bobine, 2 moyennes ou 6 petites ;

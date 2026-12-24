@@ -319,6 +319,25 @@
 
 .page-entete .tampon { color: var(--orange); }
 
+/* ---------- Produits non conformes : les 3 zones après les blocs ---------- */
+.onglets .onglet-nc[data-zone='NC-CQ'] { border-color: #f0c98a; }
+.onglets .onglet-nc[data-zone='NC-ROUGE'] { border-color: #f3b4ae; }
+.onglets .onglet-nc[data-zone='NC-EXPORT'] { border-color: #b9c8e6; }
+.onglets .onglet-nc.actif[data-zone='NC-CQ'] { background: #c77a12; border-color: #c77a12; }
+.onglets .onglet-nc.actif[data-zone='NC-ROUGE'] { background: #d6312b; border-color: #d6312b; }
+.onglets .onglet-nc.actif[data-zone='NC-EXPORT'] { background: #1f3f7a; border-color: #1f3f7a; }
+.zone-nc { border-top: 4px solid #d6312b; }
+.zone-nc[data-zone='NC-CQ'] { border-top-color: #c77a12; }
+.zone-nc[data-zone='NC-EXPORT'] { border-top-color: #1f3f7a; }
+.lettre-nc { font-size: 20px; color: #fff; background: #d6312b; border-color: #a92420; }
+.zone-nc[data-zone='NC-CQ'] .lettre-nc { background: #c77a12; border-color: #9c5f0c; }
+.zone-nc[data-zone='NC-EXPORT'] .lettre-nc { background: #1f3f7a; border-color: #142a52; }
+.table-nc { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table-nc th { padding: 8px 10px; font-size: 12px; font-weight: 700; text-align: left; text-transform: uppercase; letter-spacing: 0.04em; color: var(--gris); border-bottom: 2px solid #e3e7ef; }
+.table-nc td { padding: 8px 10px; border-bottom: 1px solid #eef1f7; }
+.table-nc .nombre { text-align: right; white-space: nowrap; }
+.vide-nc { margin: 0; color: var(--gris); }
+
 /* ---------- Zone tampon (au sol devant les blocs A et B) ---------- */
 .zone-tampon { border-top: 4px solid #f2a900; }
 .zone-tampon .bloc-entete { flex-wrap: wrap; }

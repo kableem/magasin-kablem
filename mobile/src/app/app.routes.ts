@@ -20,6 +20,7 @@ export const routes: Routes = [
   // retour WIP P1 (migration 053) : bobines revenues de la production
   { path: 'wip', canActivate: [connecteGuard], loadComponent: () => import('./pages/wip/wip.page').then((m) => m.WipPage) },
   // gestion de stock (migration 052) : mettre le stock réel du magasin dans l'application
+  { path: 'non-conforme', canActivate: [connecteGuard], loadComponent: () => import('./pages/non-conforme/non-conforme.page').then((m) => m.NonConformePage) },
   { path: 'gestion-stock', canActivate: [connecteGuard], loadComponent: () => import('./pages/gestion-stock/gestion-stock.page').then((m) => m.GestionStockPage) },
   { path: 'attente', canActivate: [connecteGuard], loadComponent: () => import('./pages/attente/attente.page').then((m) => m.AttentePage) },
   { path: '', redirectTo: 'menu', pathMatch: 'full' },

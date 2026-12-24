@@ -56,7 +56,7 @@ export const LIBELLES_DEMANDE: Record<StatutDemande, string> = {
 
 export type TypeProduit = 'bobine' | 'cosse' | 'connecteur';
 export type Couleur = 'vert' | 'orange' | 'rouge';
-export type TypeControle = 'reception' | 'rangement' | 'export' | 'ranger';
+export type TypeControle = 'reception' | 'rangement' | 'export' | 'ranger' | 'non_conforme';
 
 export interface EmplacementPrevu {
   code: string | null; // null = pas encore rangé

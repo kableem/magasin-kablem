@@ -17,7 +17,7 @@ const { piecesDuTicket, piecesParLigne, piecesDe, niveauxWip, bobinesWip, marque
 const db = require('../db');
 const R = require('../rangement');
 const { estPlaceWip } = require('../plan');
-const { lignesEnStock } = require('./stock');
+const { lignesEnStock, horsNonConformes } = require('./stock');
 const { capaciteTampon } = require('../parametres');
 const { etiquetteLibre, wipReferenceSeule, marquerWipProche } = require('../regles');
 const { estGestionnaire } = require('../middleware/auth');
@@ -174,7 +174,7 @@ router.post('/preparer', async (req, res, next) => {
     const disponible = await stockDisponible(connexion);
     const sortie = calculerSortie(disponible, demande.reference, demande.quantite);
     if (sortie.erreur) {
-      const reel = (await lignesEnStock(connexion)).filter((l) => l.reference.toUpperCase() === demande.reference)
+      const reel = horsNonConformes(await lignesEnStock(connexion)).filter((l) => l.reference.toUpperCase() === demande.reference)
         .reduce((t, l) => t + l.quantite, 0);
       const reserve = reel - (sortie.disponible ?? 0);
       await connexion.rollback();

@@ -139,10 +139,13 @@
               @if (!estAdmin()) {
                 <!-- Magasinier : consultation seulement -->
                 @if (l.emplacement) {
-                  <span class="etiquette-empl lecture" [class.tampon]="estTampon(l.emplacement)">{{ nom(l.emplacement) }}</span>
+                  <span class="etiquette-empl lecture" [class.tampon]="estTampon(l.emplacement)" [class.non-conforme]="estZoneNc(l.emplacement)">{{ nom(l.emplacement) }}</span>
                 } @else {
                   <span class="non-range">Non rangé</span>
                 }
+              } @else if (l.emplacement && estZoneNc(l.emplacement)) {
+                <!-- produit non conforme : il se déplace avec « Produit non conforme » sur le mobile -->
+                <span class="etiquette-empl lecture non-conforme" title="Produit non conforme : bloqué pour les sorties. Il se déplace avec « Produit non conforme » sur le mobile">{{ nom(l.emplacement) }}</span>
               } @else if (l.emplacement && l.palette_cosses_id) {
                 <!-- palette de cosses : elle se déplace en entier avec « Ranger le magasin » sur le mobile -->
                 <span class="etiquette-empl lecture" [class.tampon]="estTampon(l.emplacement)" title="Palette de cosses : déplacez-la en entier avec « Ranger le magasin » sur le mobile">{{ nom(l.emplacement) }}</span>

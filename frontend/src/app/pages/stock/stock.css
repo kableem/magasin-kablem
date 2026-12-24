@@ -127,6 +127,8 @@ tfoot small { font-weight: 400; color: var(--gris); }
 
 /* Magasinier : emplacement en lecture seule */
 .etiquette-empl.lecture { cursor: default; }
+/* produit non conforme (attente contrôle MP, zone rouge, magasin export) : bloqué pour les sorties */
+.etiquette-empl.non-conforme { color: #fff; background: #d6312b; border-color: #a92420; }
 .etiquette-empl.lecture:hover { box-shadow: none; }
 .non-range { font-size: 13px; font-style: italic; color: var(--gris); }
 

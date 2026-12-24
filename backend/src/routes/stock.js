@@ -1,5 +1,5 @@
 const express = require('express');
-const { nomEmplacement, codeDuNumero, estPlaceWip } = require('../plan');
+const { nomEmplacement, codeDuNumero, estPlaceWip, estZoneNc, ZONES_NC } = require('../plan');
 const Oracle = require('../oracle-wip');
 const { avecPieces } = require('../pieces');
 const ExcelJS = require('exceljs');
@@ -72,9 +72,13 @@ async function placesReservees(connexion = db, verrou = false) {
   return [...lignes, ...palettes].map((l) => ({ ...avecMesures(l), quantite: Number(l.quantite), reserve: true }));
 }
 
-// Occupation des emplacements pour calculer un rangement : stock rangé + places réservées
+// Produits non conformes (migration 061) : posés dans une zone (attente contrôle MP, zone rouge, magasin export),
+// ils restent dans la gestion de stock mais n'occupent aucune place du magasin et ne sortent jamais
+const horsNonConformes = (lignes) => lignes.filter((l) => !estZoneNc(l.emplacement));
+
+// Occupation des emplacements pour calculer un rangement : stock rangé + places réservées (sans les zones non conformes)
 async function occupation(connexion = db, verrou = false) {
-  return [...(await lignesEnStock(connexion, verrou)), ...(await placesReservees(connexion, verrou))];
+  return [...horsNonConformes(await lignesEnStock(connexion, verrou)), ...(await placesReservees(connexion, verrou))];
 }
 
 // Ajoute une quantité d'une ligne de réception à un emplacement (fusionne si elle y est déjà)
@@ -161,8 +165,11 @@ router.get('/situation', async (req, res, next) => {
   try {
     const reference = Oracle.normaliser(req.query.reference);
     if (!reference) return res.status(400).json({ message: 'Indiquez la référence.' });
-    const lignes = (await lignesEnStock()).filter((l) => Number(l.quantite) > 0 && Oracle.normaliser(l.reference) === reference);
+    const toutes = (await lignesEnStock()).filter((l) => Number(l.quantite) > 0 && Oracle.normaliser(l.reference) === reference);
+    // produits non conformes : pas comptés dans 02_MP, montrés à part (une ligne par zone)
+    const lignes = horsNonConformes(toutes);
     const avec = await avecPieces(db, lignes);
+    const nc = await avecPieces(db, toutes.filter((l) => estZoneNc(l.emplacement)));
     const cumul = (liste) => {
       const connues = liste.filter((l) => l.pieces !== null);
       return {
@@ -196,11 +203,12 @@ router.get('/situation', async (req, res, next) => {
       .sort((a, b) => a.emplacement.localeCompare(b.emplacement) || String(a.lot).localeCompare(String(b.lot)) || (a.niveau ?? 9) - (b.niveau ?? 9));
     res.json({
       reference,
-      famille: article?.famille ?? lignes[0]?.type ?? null,
+      famille: article?.famille ?? toutes[0]?.type ?? null,
       mp: cumul(avec.filter((l) => !estPlaceWip(l.emplacement))),
       // bobines rangées sur les places WIP P1 dans l'application (pour information)
       wip_application: cumul(surWip),
       wip_detail: detailWip,
+      non_conformes: ZONES_NC.map((z) => ({ code: z.code, nom: z.nom, ...cumul(nc.filter((l) => l.emplacement === z.code)) })).filter((z) => z.produits > 0),
       wip_p1: {
         quantite: wip.quantite,
         disponible: wip.disponible,
@@ -209,6 +217,49 @@ router.get('/situation', async (req, res, next) => {
         message: wip.message ?? wip.erreur ?? null,
       },
     });
+  } catch (err) { next(err); }
+});
+
+// Produits non conformes (migration 061) : contenu des 3 zones, avec le dernier mouvement vers la zone (quand, qui,
+// d'où, commentaire). Partagé avec le mobile (routes/mobile-non-conforme.js).
+async function produitsNonConformes(connexion = db) {
+  const [lignes] = await connexion.query(
+    `SELECT p.id, p.reception_id, p.emplacement AS zone, p.quantite, r.reference, r.lot, r.type, r.taille_bobine, r.type_cosse,
+            i.numero_livraison, p.carton_id, ca.numero AS carton_numero,
+            (SELECT m.id FROM mouvements_emplacement m WHERE m.reception_id = p.reception_id AND m.vers = p.emplacement ORDER BY m.id DESC LIMIT 1) AS mouvement_id
+     FROM placements p JOIN receptions r ON r.id = p.reception_id JOIN imports i ON i.id = r.import_id
+     LEFT JOIN cartons ca ON ca.id = p.carton_id
+     WHERE p.emplacement IN (?) AND p.quantite > 0
+     ORDER BY r.reference, r.lot, p.id`,
+    [ZONES_NC.map((z) => z.code)]
+  );
+  const ids = lignes.map((l) => l.mouvement_id).filter(Boolean);
+  const [mouvements] = ids.length
+    ? await connexion.query(
+        `SELECT m.id, DATE_FORMAT(m.date_mouvement, '%Y-%m-%dT%H:%i:%s') AS date, m.depuis, m.colis, m.commentaire, u.matricule
+         FROM mouvements_emplacement m LEFT JOIN utilisateurs u ON u.id = m.utilisateur_id WHERE m.id IN (?)`,
+        [ids]
+      )
+    : [[]];
+  const parId = new Map(mouvements.map((m) => [m.id, m]));
+  const avec = await avecPieces(connexion, lignes.map((l) => ({ ...l, emplacement: l.zone, quantite: Number(l.quantite) })));
+  return ZONES_NC.map((z) => {
+    const ici = avec.filter((l) => l.zone === z.code).map((l) => {
+      const m = parId.get(l.mouvement_id);
+      return {
+        id: l.id, reception_id: l.reception_id, reference: l.reference, lot: l.lot, type: l.type, taille_bobine: l.taille_bobine, type_cosse: l.type_cosse,
+        quantite: l.quantite, pieces: l.pieces ?? null, numero_livraison: l.numero_livraison, carton_numero: l.carton_numero,
+        depuis_le: m?.date ?? null, par: m?.matricule ?? null, venu_de: m ? (m.depuis ? nomEmplacement(m.depuis) : 'Import') : null, commentaire: m?.commentaire ?? null,
+      };
+    });
+    return { code: z.code, nom: z.nom, court: z.court, produits: ici.reduce((t, l) => t + l.quantite, 0), lignes: ici };
+  });
+}
+
+// GET /api/stock/non-conformes : les 3 zones et leurs produits
+router.get('/non-conformes', async (req, res, next) => {
+  try {
+    res.json(await produitsNonConformes());
   } catch (err) { next(err); }
 });
 
@@ -231,7 +282,7 @@ router.post('/ranger-automatiquement', async (req, res, next) => {
     await verrouillerStock(connexion); // une opération sur le stock à la fois
     await connexion.beginTransaction();
     const { capaciteTampon: capacite } = await parametresRangement(connexion);
-    const lignes = await lignesEnStock(connexion, true);
+    const lignes = horsNonConformes(await lignesEnStock(connexion, true));
     const reservees = await placesReservees(connexion, true);
     const enRayon = [...lignes.filter((l) => l.emplacement && !R.estTampon(l.emplacement)), ...reservees.filter((l) => !R.estTampon(l.emplacement))];
     // une palette de cosses ne se coupe pas : elle se déplace en entier avec « Ranger le magasin » sur le mobile
@@ -331,6 +382,10 @@ router.put('/:id/emplacement', exigerGestionnaire(), async (req, res, next) => {
       await connexion.rollback();
       return res.status(404).json({ message: 'Ligne introuvable dans le stock' });
     }
+    if (aDeplacer.some((l) => estZoneNc(l.emplacement))) {
+      await connexion.rollback();
+      return res.status(409).json({ message: `Ce produit est non conforme (${nomEmplacement(aDeplacer.find((l) => estZoneNc(l.emplacement)).emplacement)}) : il se déplace seulement avec « Produit non conforme » sur le mobile.` });
+    }
     if (aDeplacer.some((l) => l.palette_cosses_id)) {
       await connexion.rollback();
       return res.status(409).json({ message: `Ce produit est sur la palette de cosses n° ${aDeplacer.find((l) => l.palette_cosses_id).palette_numero} : une palette se déplace en entier, avec « Ranger le magasin » sur le mobile (scannez l'étiquette d'un de ses cartons).` });
@@ -382,7 +437,8 @@ router.put('/:id/emplacement', exigerGestionnaire(), async (req, res, next) => {
 router.get('/verification', async (req, res, next) => {
   try {
     const { capaciteTampon: capaciteT } = await parametresRangement(db);
-    const lignes = await lignesEnStock();
+    // les zones non conformes (migration 061) ne sont pas des emplacements du magasin : pas de contrôle de place
+    const lignes = horsNonConformes(await lignesEnStock());
     const controles = [];
     const ajouter = (cle, titre, statut, message, details = []) =>
       controles.push({ cle, titre, statut, message, details: details.slice(0, 50), total_details: details.length });
@@ -811,3 +867,5 @@ module.exports.lignesEnStock = lignesEnStock;
 module.exports.poserQuantite = poserQuantite;
 module.exports.placesReservees = placesReservees;
 module.exports.occupation = occupation;
+module.exports.horsNonConformes = horsNonConformes;
+module.exports.produitsNonConformes = produitsNonConformes;

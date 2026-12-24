@@ -78,8 +78,18 @@ export function codeDuNumero(texte: string): string | null {
 // Numéro de l'étiquette d'un emplacement (ex. A110 → 0012), null s'il n'en a pas
 export const numeroMagasin = (c: string | null | undefined): string | null => (c ? NUMERO_DU_CODE.get(c) ?? null : null);
 
+// Produits non conformes (migration 061) : 3 zones hors rayonnages ; un produit qui y est reste au stock, bloqué pour les sorties
+export const ZONES_NC = [
+  { code: 'NC-CQ', nom: 'Attente contrôle MP', court: 'Contrôle MP' },
+  { code: 'NC-ROUGE', nom: 'Zone rouge', court: 'Zone rouge' },
+  { code: 'NC-EXPORT', nom: 'Magasin export', court: 'Magasin export' },
+] as const;
+export type CodeZoneNc = (typeof ZONES_NC)[number]['code'];
+const NOM_ZONE_NC = new Map<string, string>(ZONES_NC.map((z) => [z.code, z.nom]));
+export const estZoneNc = (c: string | null | undefined): boolean => !!c && NOM_ZONE_NC.has(c);
+
 // Ce qu'on affiche au magasinier : le numéro de l'étiquette s'il existe, sinon le code
-export const nomEmplacement = (c: string | null | undefined): string => numeroMagasin(c) ?? c ?? '';
+export const nomEmplacement = (c: string | null | undefined): string => numeroMagasin(c) ?? (c ? NOM_ZONE_NC.get(c) : null) ?? c ?? '';
 
 // Dans un texte (message du serveur, même ancien), chaque code qui a une étiquette devient son numéro :
 // « rangé en D100 » ou « 0342 (D100) » → « rangé en 0342 »

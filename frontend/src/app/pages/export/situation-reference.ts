@@ -38,6 +38,8 @@ interface Situation {
   mp: Cumul;
   wip_application: Cumul;
   wip_detail?: LigneWip[];
+  // produits non conformes (migration 061) : pas comptés dans 02_MP, une ligne par zone
+  non_conformes?: (Cumul & { code: string; nom: string })[];
   wip_p1: { quantite: number | null; disponible: boolean; fichier: string | null; modifie_le: string | null; message: string | null };
 }
 
@@ -132,6 +134,17 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
                 }
               </td>
             </tr>
+            <!-- produits non conformes : pas dans 02_MP, bloqués pour les sorties -->
+            @for (z of s.non_conformes ?? []; track z.code) {
+              <tr class="nc">
+                <td><span class="si nc" [attr.data-zone]="z.code">{{ z.nom }}</span></td>
+                <td class="droite qte">{{ z.pieces === null ? '—' : (z.approx ? '≈ ' : '') + nombre(z.pieces) }}</td>
+                <td class="detail">
+                  {{ z.produits }} {{ libelle(s, z.produits) }} non conforme{{ z.produits > 1 ? 's' : '' }} · pas dans 02_MP, bloqué{{ z.produits > 1 ? 's' : '' }} pour les sorties
+                  @if (z.sans_pieces) { <span class="alerte">· {{ z.sans_pieces }} sans quantité lue (pas comptés)</span> }
+                </td>
+              </tr>
+            }
           </tbody>
         </table>
         <!-- WIP du magasin (2026-12-23) : les bobines de la référence posées sur les places WIP P1, une ligne chacune -->
@@ -185,6 +198,9 @@ const PRODUITS: Record<string, [string, string]> = { bobine: ['bobine', 'bobines
     .si { display: inline-block; padding: 3px 10px; font-family: Consolas, monospace; font-weight: 800; border-radius: 7px; }
     .si.mp { color: #fff; background: var(--nuit); }
     .si.wip { color: #1a3b8c; background: #e7f0fc; }
+    .si.nc { font-family: inherit; color: #fff; background: #d6312b; }
+    .si.nc[data-zone='NC-CQ'] { background: #c77a12; }
+    .si.nc[data-zone='NC-EXPORT'] { background: #1f3f7a; }
     .droite { text-align: right; }
     .qte { font-size: 20px; font-weight: 900; color: var(--nuit); white-space: nowrap; }
     .qte.negatif { color: #b81818; }

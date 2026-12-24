@@ -1,6 +1,8 @@
 // Produits réservés par les sorties en préparation sur le mobile : une autre sortie
 // (mobile ou secours web) ne peut pas les prendre.
 
+const { estZoneNc } = require('./plan');
+
 // Une préparation abandonnée ne bloque pas le stock indéfiniment
 const DUREE_MAX_MINUTES = 120;
 
@@ -11,7 +13,8 @@ async function expirerPreparations(connexion) {
   );
 }
 
-// Lignes de stock (lignesEnStock) moins ce que les sorties en préparation ont réservé
+// Lignes de stock (lignesEnStock) moins ce que les sorties en préparation ont réservé.
+// Les produits non conformes (zones NC-…, migration 061) ne sortent jamais : ils ne sont pas disponibles.
 async function retirerReserves(connexion, lignes) {
   const [reserve] = await connexion.query(
     `SELECT l.placement_id, SUM(l.quantite) AS quantite
@@ -20,6 +23,7 @@ async function retirerReserves(connexion, lignes) {
   );
   const parPlacement = new Map(reserve.map((r) => [r.placement_id, Number(r.quantite)]));
   return lignes
+    .filter((l) => !estZoneNc(l.emplacement))
     .map((l) => ({ ...l, quantite: l.quantite - (parPlacement.get(l.id) ?? 0) }))
     .filter((l) => l.quantite > 0);
 }

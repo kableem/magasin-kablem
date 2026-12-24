@@ -16,7 +16,7 @@ const express = require('express');
 const { etiquetteLibre, rangementLibre, familleDe } = require('../regles');
 const db = require('../db');
 const R = require('../rangement');
-const { avecNumeros } = require('../plan');
+const { avecNumeros, nomEmplacement } = require('../plan');
 const { verrouillerStock, libererStock } = require('../verrou-stock');
 const { lignesEnStock, occupation, poserQuantite } = require('./stock');
 const { parametresRangement, capaciteTampon } = require('../parametres');
@@ -285,7 +285,7 @@ function operation(controle, traitement) {
       const [[deja]] = await connexion.query('SELECT reponse, controle FROM controles_mobile WHERE uuid = ?', [uuid]);
       if (deja) {
         await connexion.rollback();
-        if (deja.controle !== controle) return res.status(409).json({ message: 'Cet identifiant a déjà servi pour un autre contrôle' });
+        if (![].concat(controle).includes(deja.controle)) return res.status(409).json({ message: 'Cet identifiant a déjà servi pour un autre contrôle' });
         return res.json({ ...JSON.parse(deja.reponse), rejoue: true });
       }
       const reponse = await traitement(connexion, req);
@@ -922,7 +922,7 @@ async function ticketARanger(connexion, ticket, code = null) {
     if (range) {
       return { refus: ['deja_traite', {
         ...base, ligne: lignes.find((l) => l.id === recu.reception_id) ?? lignes[0],
-        message: `Le colis n° ${ticket.colis} est déjà rangé${range.emplacement_scanne ? ' en ' + range.emplacement_scanne : ''} : pas de double rangement.`,
+        message: `Le colis n° ${ticket.colis} est déjà rangé${range.emplacement_scanne ? ' en ' + nomEmplacement(range.emplacement_scanne) : ''} : pas de double rangement.`,
       }] };
     }
     const aRanger = lignes.filter((l) => l.id === recu.reception_id);
@@ -1160,6 +1160,16 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
       });
     }
   }
+  return poserPalette(connexion, req, e, code);
+}
+
+// La palette (contrôlée par etatPalette) entre au stock à cet emplacement : ses produits, ses cartons, et un contrôle de
+// rangement par cosse (l'avancement de l'import les compte). Aussi pour une palette posée en zone non conforme
+// (routes/mobile-non-conforme.js) : texte = message de la réponse, cosses = nombre de produits.
+async function poserPalette(connexion, req, e, code, texte = null) {
+  const { palette, base, nom } = e;
+  const donnees = { ...base, emplacement_scanne: code };
+  const bobines = palette.famille === 'bobine';
   // Une ligne de stock par ligne d'import, marquée de la palette (et du carton s'il est seul sur cette ligne)
   const cosses = (await P.cossesDeLaPalette(connexion, palette.id)).filter((x) => x.reception_id);
   const parLigne = new Map();
@@ -1186,14 +1196,14 @@ async function rangerPalette(connexion, req, paletteId, scanne, code) {
     reference: premiere.reference, lot: premiere.lot, carton_id: premiere.carton_id,
     emplacements_prevus: [{ code, quantite: cosses.length }],
     extra: { palette_cosses: { ...(await P.vuePalette(connexion, { ...palette, statut: 'rangee', emplacement: code })) } },
-    message: `${nom} rangée en ${code} : ${cosses.length} ${bobines ? 'bobine' : 'cosse'}${cosses.length > 1 ? 's' : ''} ajoutée${cosses.length > 1 ? 's' : ''} au stock.`,
+    message: texte ? texte(cosses.length) : `${nom} rangée en ${code} : ${cosses.length} ${bobines ? 'bobine' : 'cosse'}${cosses.length > 1 ? 's' : ''} ajoutée${cosses.length > 1 ? 's' : ''} au stock.`,
   });
   // Un contrôle de rangement par cosse : l'avancement de l'import compte les cosses rangées
   for (const x of cosses.slice(1)) {
     await connexion.query(
       `INSERT INTO controles_mobile (uuid, controle, resultat, reference, lot, ticket, reception_id, import_id, carton_id, palette_cosses_id, emplacement_scanne, message, reponse, utilisateur_id)
        VALUES (?, 'rangement', 'bon_emplacement', ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
-      [crypto.randomUUID(), x.reference, x.lot, x.ticket, x.reception_id, palette.import_id, x.carton_id, palette.id, code, `Rangé avec la palette n° ${palette.numero}`, req.utilisateur.id]
+      [crypto.randomUUID(), x.reference, x.lot, x.ticket, x.reception_id, palette.import_id, x.carton_id, palette.id, code, texte ? `Avec la palette n° ${palette.numero} : ${nomEmplacement(code)} (non conforme)` : `Rangé avec la palette n° ${palette.numero}`, req.utilisateur.id]
     );
   }
   return reponse;
@@ -1686,4 +1696,8 @@ router.get('/journal', exigerGestionnaire(), async (req, res, next) => {
 
 module.exports = router;
 // Partagé avec la sortie préparée sur le mobile (routes/mobile-export.js)
-module.exports.outils = { enregistrer, operation, texteEmplacements, UUID, COULEURS, TITRES, ALERTES, controleReception, lignesDuTicket };
+module.exports.outils = {
+  enregistrer, operation, texteEmplacements, UUID, COULEURS, TITRES, ALERTES, controleReception, lignesDuTicket,
+  // produits non conformes (routes/mobile-non-conforme.js)
+  ticketARanger, sourceLibre, affectationPalette, etatPalette, poserPalette, paletteDeLEtiquette,
+};

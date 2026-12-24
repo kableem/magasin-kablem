@@ -10,6 +10,7 @@ import {
   MouvementEmplacement,
   ORIGINES_MOUVEMENT,
   ReceptionService,
+  ZoneNonConforme,
   formatNombre,
   libelleProduit,
 } from '../../services/reception';
@@ -29,6 +30,9 @@ import {
   COSSES_AXIALES_PAR_PALETTE,
   emplacementTampon,
   estTampon,
+  estZoneNc,
+  nomEmplacement,
+  ZONES_NC,
   typeDuNiveau,
   horsZone,
   BLOCS_CARTONS_COSSES,
@@ -61,7 +65,12 @@ export class EmplacementTest implements OnInit {
   // Contenu de chaque emplacement (affecté dans Gestion de stock) :
   // une palette de cosses / connecteurs, ou jusqu'à 1 / 2 / 6 bobines (grande / moyenne / petite)
   occupation = signal(new Map<string, LigneStock[]>());
-  readonly nbOccupes = computed(() => [...this.occupation().keys()].filter((c) => !estTampon(c)).length);
+  readonly nbOccupes = computed(() => [...this.occupation().keys()].filter((c) => !estTampon(c) && !estZoneNc(c)).length);
+
+  // Produits non conformes (migration 061) : 3 zones après les blocs (attente contrôle MP, zone rouge, magasin export).
+  // filtreBloc = code de la zone : la page montre ses produits à la place des rayonnages.
+  readonly zonesNc = signal<ZoneNonConforme[]>(ZONES_NC.map((z) => ({ ...z, produits: 0, lignes: [] })));
+  readonly zoneChoisie = computed(() => this.zonesNc().find((z) => z.code === this.filtreBloc()) ?? null);
   nbTampon = signal(0); // produits en zone tampon (plus de place libre à leur niveau)
 
   // Zone tampon : places au sol devant les blocs A et B, nombre réglable par l'administrateur
@@ -82,7 +91,7 @@ export class EmplacementTest implements OnInit {
   // Numéros du magasin (0012…) des niveaux déjà numérotés ; les autres gardent le code de l'application
   readonly numerosMagasin = NUMEROS_MAGASIN;
   nom(code: string): string {
-    return NUMEROS_MAGASIN.get(code) ?? code;
+    return nomEmplacement(code);
   }
   readonly typeDuNiveau = typeDuNiveau;
   readonly total = TOUS_LES_EMPLACEMENTS.length;
@@ -152,6 +161,7 @@ export class EmplacementTest implements OnInit {
       }
     );
     this.chargerHistorique();
+    this.stockService.getNonConformes().subscribe({ next: (z) => this.zonesNc.set(z), error: () => {} });
     this.stockService.getRangementLibre().subscribe({ next: (r) => this.rangementLibre.set(r.rangement_libre ?? []), error: () => {} });
     this.stockService.getParametres().subscribe((p) => {
       this.capaciteTampon.set(p.tampon_capacite);
