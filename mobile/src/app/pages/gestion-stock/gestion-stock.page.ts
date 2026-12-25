@@ -27,7 +27,13 @@ interface Emplacement {
   code: string;
   nom: string;
   type: string | null;
+  wip: boolean; // place WIP P1 : une bobine y est une bobine WIP P1, avec son niveau
   contenu: { reference: string; lot: string; type: string; quantite: number }[];
+}
+
+interface LotCarton {
+  lot: string;
+  quantite: number | null;
 }
 
 interface LectureQr {
@@ -37,6 +43,10 @@ interface LectureQr {
   quantite: number | null;
   colis: number | null;
   pieces: number | null;
+  // étiquette de carton : ses lots (cosses restantes si l'application connaît le carton), son numéro, où il est au stock
+  lots?: LotCarton[];
+  numero?: number | null;
+  en_stock?: { code: string; nom: string } | null;
 }
 
 interface Produit {
@@ -49,6 +59,8 @@ interface Produit {
   colis: number | null;
   manuel: boolean;
   doublon: boolean;
+  niveau: number | null; // bobine WIP P1 : niveau 1, 2 ou 3
+  lots: { lot: string; quantite: number }[] | null; // carton de cosses : ses cosses par lot
 }
 
 // Saisie à la main : QR non compris (ticket manuel, autre QR), carton sans nombre de cosses, ou produit sans QR
@@ -60,12 +72,21 @@ interface Saisie {
   quantite: number | null;
   doublon: boolean;
   raison: string;
+  niveau: number | null;
+  // étiquette de carton lue : le nombre de cosses se tape par lot (proposé si l'application connaît le carton)
+  lots: LotCarton[] | null;
+  numero: number | null;
+  pieces: number | null;
 }
 
 // Session « Gestion de stock » (migration 052) : mettre le stock réel du magasin dans l'application.
 // 1) la famille (bobine, cosse, carton de cosses, connecteur), 2) l'étiquette de l'emplacement, 3) les étiquettes des
-// produits, 4) « Terminer » : tout entre au stock à cet emplacement. Ici tout est accepté : une étiquette déjà scannée
-// (après confirmation), un ticket manuel ou un QR inconnu (référence, lot et quantité saisis à la main).
+// produits, 4) « Terminer » : tout entre au stock à cet emplacement. Les règles du magasin sont contrôlées à chaque
+// produit ajouté (POST /verifier) et au « Terminer » : niveau de chaque famille, 6 petites bobines par palette, une
+// seule taille… (refusé en rouge, pas ajouté). Restent acceptés : une étiquette déjà scannée (après confirmation), un
+// ticket manuel ou un QR inconnu (référence, lot et quantité saisis à la main).
+// Étiquette d'un carton de cosses : le nombre de cosses se tape une fois par lot ; le carton devient un vrai carton.
+// Bobine sur une place WIP P1 : son niveau (1, 2 ou 3) est demandé, comme au « Retour WIP P1 ».
 @Component({
   selector: 'app-gestion-stock',
   standalone: true,
@@ -88,7 +109,7 @@ interface Saisie {
       </div>
 
       <app-scanner
-        [actif]="!occupe() && !saisie()"
+        [actif]="!occupe() && !saisie() && !attenteNiveau()"
         attendu="tout"
         [consigne]="consigne()"
         [cible]="emplacement()?.code ?? null"
@@ -98,6 +119,22 @@ interface Saisie {
         (lecture)="lire($event)"
       ></app-scanner>
 
+      @if (attenteNiveau(); as b) {
+        <div class="saisie k-carte k-apparait">
+          <h2 class="mono">{{ b.reference }}</h2>
+          <p class="raison">Lot {{ b.lot || 'sans lot' }}{{ b.colis ? ' · colis ' + b.colis : '' }} · bobine WIP P1 en {{ emplacement()?.nom }}</p>
+          <p class="k-libelle">Niveau de la bobine</p>
+          <div class="niveaux" role="group" aria-label="Niveau de la bobine">
+            @for (n of niveaux; track n) {
+              <button type="button" (click)="choisirNiveau(n)" [attr.aria-label]="'Niveau ' + n">{{ n }}</button>
+            }
+          </div>
+          <div class="boutons">
+            <button type="button" class="secondaire" (click)="attenteNiveau.set(null)">Annuler</button>
+          </div>
+        </div>
+      }
+
       @if (saisie(); as s) {
         <form class="saisie k-carte k-apparait" (ngSubmit)="validerSaisie()">
           <h2><ion-icon name="create-outline"></ion-icon> Saisie à la main</h2>
@@ -105,18 +142,34 @@ interface Saisie {
           @if (s.qr) {
             <p class="qr mono">QR : {{ s.qr.length > 80 ? s.qr.slice(0, 80) + '…' : s.qr }}</p>
           }
-          <label class="k-libelle" for="gs-famille">Famille</label>
-          <select id="gs-famille" name="famille" [(ngModel)]="s.famille">
-            @for (f of familles; track f.valeur) {
-              <option [value]="f.valeur">{{ f.libelle }}</option>
+          @if (s.lots) {
+            <p class="carton-info"><b class="mono">{{ s.reference }}</b>{{ s.numero ? ' · carton n° ' + s.numero : '' }}{{ s.pieces ? ' · ' + s.pieces + ' pièces' : '' }}</p>
+            @for (x of s.lots; track $index) {
+              <label class="k-libelle" [for]="'gs-lot-' + $index">Cosses du lot <span class="mono">{{ x.lot }}</span></label>
+              <input [id]="'gs-lot-' + $index" [name]="'lot' + $index" type="number" inputmode="numeric" min="0" [(ngModel)]="x.quantite" required />
             }
-          </select>
-          <label class="k-libelle" for="gs-ref">Référence</label>
-          <input id="gs-ref" name="reference" class="mono" [(ngModel)]="s.reference" autocomplete="off" autocapitalize="characters" required />
-          <label class="k-libelle" for="gs-lot">Lot</label>
-          <input id="gs-lot" name="lot" class="mono" [(ngModel)]="s.lot" autocomplete="off" placeholder="vide = sans lot" />
-          <label class="k-libelle" for="gs-qte">{{ s.famille === 'carton_cosse' ? 'Nombre de cosses dans le carton' : 'Quantité' }}</label>
-          <input id="gs-qte" name="quantite" type="number" inputmode="numeric" min="1" [(ngModel)]="s.quantite" required />
+          } @else {
+            <label class="k-libelle" for="gs-famille">Famille</label>
+            <select id="gs-famille" name="famille" [(ngModel)]="s.famille">
+              @for (f of familles; track f.valeur) {
+                <option [value]="f.valeur">{{ f.libelle }}</option>
+              }
+            </select>
+            <label class="k-libelle" for="gs-ref">Référence</label>
+            <input id="gs-ref" name="reference" class="mono" [(ngModel)]="s.reference" autocomplete="off" autocapitalize="characters" required />
+            <label class="k-libelle" for="gs-lot">Lot</label>
+            <input id="gs-lot" name="lot" class="mono" [(ngModel)]="s.lot" autocomplete="off" placeholder="vide = sans lot" />
+            <label class="k-libelle" for="gs-qte">{{ s.famille === 'carton_cosse' ? 'Nombre de cosses dans le carton' : 'Quantité' }}</label>
+            <input id="gs-qte" name="quantite" type="number" inputmode="numeric" min="1" [(ngModel)]="s.quantite" required />
+            @if (s.famille === 'bobine' && emplacement()?.wip) {
+              <p class="k-libelle">Niveau de la bobine WIP P1</p>
+              <div class="niveaux petits" role="radiogroup" aria-label="Niveau de la bobine">
+                @for (n of niveaux; track n) {
+                  <button type="button" role="radio" [attr.aria-checked]="s.niveau === n" [class.actif]="s.niveau === n" (click)="s.niveau = n">{{ n }}</button>
+                }
+              </div>
+            }
+          }
           @if (erreurSaisie()) {
             <p class="erreur">{{ erreurSaisie() }}</p>
           }
@@ -136,6 +189,9 @@ interface Saisie {
               <span class="deja">déjà au stock : {{ quantiteDeja() }}</span>
             }
           </div>
+          @if (e.wip) {
+            <p class="wip">Place WIP P1 : chaque bobine est une bobine WIP P1, son niveau (1, 2 ou 3) est demandé.</p>
+          }
 
           @if (produits().length) {
             <ul class="liste">
@@ -144,9 +200,12 @@ interface Saisie {
                   <span class="famille" [attr.data-famille]="p.famille">{{ libelleFamille[p.famille] }}</span>
                   <span class="produit">
                     <b class="mono">{{ p.reference }}</b>
-                    <small class="mono">{{ p.lot || 'sans lot' }}{{ p.colis ? ' · colis ' + p.colis : '' }}</small>
+                    <small class="mono">{{ p.lots && p.lots.length > 1 ? lotsTexte(p) : (p.lot || 'sans lot') }}{{ p.colis ? ' · colis ' + p.colis : '' }}</small>
                   </span>
                   <span class="qte">× {{ p.quantite }}</span>
+                  @if (p.niveau) {
+                    <span class="badge wip">niv. {{ p.niveau }}</span>
+                  }
                   @if (p.manuel) {
                     <span class="badge">manuel</span>
                   }
@@ -176,7 +235,7 @@ interface Saisie {
           <button type="button" class="abandonner" (click)="abandonner()"><ion-icon name="trash-outline"></ion-icon> Changer d'emplacement (sans enregistrer)</button>
         </section>
       } @else {
-        <p class="aide">1. Choisissez la famille · 2. Scannez l'étiquette de l'emplacement · 3. Scannez les étiquettes des produits · 4. Terminer. Tout est accepté : étiquettes en double, tickets manuels, autres QR.</p>
+        <p class="aide">1. Choisissez la famille · 2. Scannez l'étiquette de l'emplacement · 3. Scannez les étiquettes des produits · 4. Terminer. Les règles du magasin sont contrôlées (niveau de chaque famille, 6 petites bobines par palette, une seule taille…) : un produit refusé n'est pas ajouté. Étiquettes en double, tickets manuels et autres QR restent acceptés. Carton de cosses : scannez son étiquette et tapez le nombre de cosses.</p>
       }
       @if (termines()) {
         <p class="bilan">{{ termines() }} emplacement{{ termines() > 1 ? 's' : '' }} terminé{{ termines() > 1 ? 's' : '' }} depuis l'ouverture de l'écran.</p>
@@ -221,6 +280,13 @@ interface Saisie {
     .saisie .k-libelle { margin-top: 12px; }
     .saisie input, .saisie select { width: 100%; min-height: 50px; padding: 0 12px; font: inherit; font-size: 18px; font-weight: 600; color: var(--k-nuit); background: var(--k-surface); border: 2px solid var(--k-bord); border-radius: 12px; }
     .erreur { margin: 10px 0 0; font-weight: 700; color: var(--k-erreur); }
+    .wip { margin: 8px 0 0; padding: 8px 10px; font-size: 13.5px; font-weight: 700; color: #8a5200; background: #fff1d6; border-radius: 10px; }
+    .badge.wip { color: #fff; background: #c77a12; }
+    .niveaux { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+    .niveaux button { min-height: 64px; font: inherit; font-size: 28px; font-weight: 900; color: var(--k-nuit); background: var(--k-surface); border: 2px solid var(--k-bord); border-radius: 14px; }
+    .niveaux.petits button { min-height: 50px; font-size: 22px; }
+    .niveaux button.actif { color: #fff; background: #c77a12; border-color: #c77a12; }
+    .carton-info { margin: 10px 0 0; font-size: 15px; color: var(--k-nuit); }
     .bilan { margin: 14px 4px; font-size: 13.5px; color: var(--k-gris); text-align: center; }
   `,
 })
@@ -236,6 +302,8 @@ export class GestionStockPage {
   readonly emplacement = signal<Emplacement | null>(null);
   readonly produits = signal<Produit[]>([]);
   readonly saisie = signal<Saisie | null>(null);
+  readonly attenteNiveau = signal<Omit<Produit, 'id'> | null>(null); // bobine scannée sur une place WIP : son niveau
+  readonly niveaux = [1, 2, 3];
   readonly erreurSaisie = signal('');
   readonly resultat = signal<ResultatControle | null>(null);
   readonly occupe = signal(false);
@@ -266,7 +334,7 @@ export class GestionStockPage {
   }
 
   lire(l: Lecture): void {
-    if (this.occupe() || this.saisie()) return;
+    if (this.occupe() || this.saisie() || this.attenteNiveau()) return;
     if (estCodeEmplacement(l.texte)) void this.lireEmplacement(codeEmplacement(l.texte));
     else void this.lireProduit(l.texte);
   }
@@ -326,7 +394,20 @@ export class GestionStockPage {
       doublon = true;
     }
 
-    const famille = lecture?.sorte === 'carton' && (this.famille() === 'bobine' || this.famille() === 'cosse') ? 'carton_cosse' : this.famille();
+    if (lecture?.sorte === 'carton') {
+      // un carton déjà au stock (ailleurs ou ici) n'entre pas deux fois
+      if (lecture.en_stock) {
+        this.signaler('rouge', 'Carton déjà au stock', `Le carton${lecture.numero ? ' n° ' + lecture.numero : ''} (${lecture.reference}) est déjà au stock en ${lecture.en_stock.nom} : pas ajouté.`);
+        return;
+      }
+      const lots = (lecture.lots?.length ? lecture.lots : [{ lot: lecture.lot, quantite: lecture.quantite }]).map((x) => ({ ...x }));
+      this.ouvrirSaisie(qr, { famille: 'carton_cosse', reference: lecture.reference, lot: lots[0].lot, quantite: lecture.quantite, doublon, lots, numero: lecture.numero ?? null, pieces: lecture.pieces },
+        lecture.quantite
+          ? `Carton connu de l'application : ${lecture.quantite} cosse${lecture.quantite > 1 ? 's' : ''} restante${lecture.quantite > 1 ? 's' : ''}. Vérifiez le nombre de cosses, puis « Ajouter ».`
+          : `Carton ${lecture.reference} : combien de cosses contient-il ?`);
+      return;
+    }
+    const famille = this.famille();
     if (!lecture) {
       const devine = referenceEtLot(qr);
       this.ouvrirSaisie(qr, { famille, reference: devine.reference.length <= 50 ? devine.reference : '', lot: devine.lot.slice(0, 50), quantite: 1, doublon },
@@ -334,10 +415,27 @@ export class GestionStockPage {
       return;
     }
     if (!lecture.quantite) {
-      this.ouvrirSaisie(qr, { famille, reference: lecture.reference, lot: lecture.lot, quantite: null, doublon }, `Carton ${lecture.reference} : combien de cosses contient-il ?`);
+      this.ouvrirSaisie(qr, { famille, reference: lecture.reference, lot: lecture.lot, quantite: null, doublon }, `${lecture.reference} : quelle quantité ?`);
       return;
     }
-    this.ajouter({ famille, qr, reference: lecture.reference, lot: lecture.lot, quantite: lecture.quantite, colis: lecture.colis, manuel: false, doublon });
+    const produit = { famille, qr, reference: lecture.reference, lot: lecture.lot, quantite: lecture.quantite, colis: lecture.colis, manuel: false, doublon, niveau: null, lots: null };
+    if (famille === 'bobine' && this.emplacement()?.wip) {
+      this.retour.signaler('orange');
+      this.attenteNiveau.set(produit); // place WIP P1 : le niveau de la bobine d'abord
+      return;
+    }
+    void this.ajouter(produit);
+  }
+
+  choisirNiveau(niveau: number): void {
+    const p = this.attenteNiveau();
+    if (!p) return;
+    this.attenteNiveau.set(null);
+    void this.ajouter({ ...p, niveau });
+  }
+
+  lotsTexte(p: Produit): string {
+    return (p.lots ?? []).map((x) => `${x.lot} (${x.quantite})`).join(' / ');
   }
 
   private async confirmer(header: string, message: string): Promise<boolean> {
@@ -349,24 +447,59 @@ export class GestionStockPage {
 
   ouvrirSaisie(qr: string | null, depart: Partial<Saisie> | null, raison: string): void {
     this.erreurSaisie.set('');
-    this.saisie.set({ famille: this.famille(), reference: '', lot: '', quantite: 1, doublon: false, ...depart, qr, raison });
+    this.saisie.set({ famille: this.famille(), reference: '', lot: '', quantite: 1, doublon: false, niveau: null, lots: null, numero: null, pieces: null, ...depart, qr, raison });
   }
 
   validerSaisie(): void {
     const s = this.saisie();
     if (!s) return;
+    if (s.lots) {
+      // carton lu : cosses par lot (0 pour un lot vide), au moins une cosse
+      const lots = s.lots.map((x) => ({ lot: x.lot, quantite: Number(x.quantite) }));
+      if (lots.some((x) => !Number.isInteger(x.quantite) || x.quantite < 0)) return this.erreurSaisie.set('Nombre de cosses : un nombre entier (0 si aucune cosse de ce lot).');
+      const quantite = lots.reduce((t, x) => t + x.quantite, 0);
+      if (quantite < 1) return this.erreurSaisie.set('Le carton doit contenir au moins une cosse.');
+      if (quantite > 10000) return this.erreurSaisie.set('10000 cosses au plus par carton.');
+      const gardes = lots.filter((x) => x.quantite > 0);
+      this.saisie.set(null);
+      void this.ajouter({ famille: 'carton_cosse', qr: s.qr, reference: s.reference, lot: gardes[0].lot, quantite, colis: null, manuel: false, doublon: s.doublon, niveau: null, lots: gardes });
+      return;
+    }
     const reference = s.reference.trim().toUpperCase().replace(/\s+/g, ' ');
     const quantite = Number(s.quantite);
     if (!reference) return this.erreurSaisie.set('Écrivez la référence.');
     if (reference.length > 50) return this.erreurSaisie.set('Référence trop longue (50 caractères au plus).');
     if (!Number.isInteger(quantite) || quantite < 1) return this.erreurSaisie.set('Quantité : un nombre entier, au moins 1.');
+    const wip = s.famille === 'bobine' && !!this.emplacement()?.wip;
+    if (wip && !s.niveau) return this.erreurSaisie.set('Place WIP P1 : choisissez le niveau de la bobine (1, 2 ou 3).');
     this.saisie.set(null);
-    this.ajouter({ famille: s.famille, qr: s.qr, reference, lot: s.lot.trim(), quantite, colis: null, manuel: true, doublon: s.doublon });
+    void this.ajouter({ famille: s.famille, qr: s.qr, reference, lot: s.lot.trim(), quantite, colis: null, manuel: true, doublon: s.doublon, niveau: wip ? s.niveau : null, lots: null });
   }
 
-  private ajouter(p: Omit<Produit, 'id'>): void {
+  // Ce que le serveur reçoit pour un produit (contrôle des règles et « Terminer »)
+  private pourServeur(p: Omit<Produit, 'id'>) {
+    const { famille, qr, reference, lot, quantite, manuel, doublon, niveau, lots } = p;
+    return { famille, qr, reference, lot, quantite, manuel, doublon, niveau, lots };
+  }
+
+  // Le produit est ajouté à la liste seulement si les règles du magasin l'acceptent à cet emplacement
+  private async ajouter(p: Omit<Produit, 'id'>): Promise<void> {
+    const e = this.emplacement();
+    if (!e) return;
+    this.occupe.set(true);
+    try {
+      const produits = [...this.produits()].reverse().map((x) => this.pourServeur(x));
+      await firstValueFrom(this.http.post(api('/mobile/gestion-stock/verifier'), { code: e.code, produits: [...produits, this.pourServeur(p)] }));
+    } catch (err) {
+      const refuse = (err as HttpErrorResponse).status === 409;
+      this.signaler('rouge', refuse ? `${p.reference} refusé en ${e.nom}` : 'Pas ajouté', `${this.messageErreur(err)}${refuse ? ' Pas ajouté.' : ''}`);
+      return;
+    } finally {
+      this.occupe.set(false);
+    }
     this.produits.update((liste) => [{ ...p, id: this.suivant++ }, ...liste]);
-    this.signaler(p.doublon ? 'orange' : 'vert', `${LIBELLE_FAMILLE[p.famille]} ${p.reference}`, `Ajouté × ${p.quantite}${p.lot ? ' · lot ' + p.lot : ''}. Scannez le produit suivant, puis « Terminer ».`);
+    const detail = p.lots && p.lots.length > 1 ? ` · lots ${this.lotsTexte(p as Produit)}` : p.lot ? ` · lot ${p.lot}` : '';
+    this.signaler(p.doublon ? 'orange' : 'vert', `${LIBELLE_FAMILLE[p.famille]} ${p.reference}`, `Ajouté × ${p.quantite}${detail}${p.niveau ? ' · niveau ' + p.niveau : ''}. Scannez le produit suivant, puis « Terminer ».`);
   }
 
   retirer(id: number): void {
@@ -377,6 +510,7 @@ export class GestionStockPage {
     if (this.produits().length && !(await this.confirmer('Abandonner cet emplacement ?', `${this.total()} produit(s) scanné(s) ne seront pas enregistrés.`))) return;
     this.emplacement.set(null);
     this.produits.set([]);
+    this.attenteNiveau.set(null);
     this.resultat.set(null);
   }
 
@@ -385,7 +519,7 @@ export class GestionStockPage {
     if (!e || !this.produits().length || this.occupe()) return;
     this.occupe.set(true);
     try {
-      const produits = [...this.produits()].reverse().map(({ famille, qr, reference, lot, quantite, manuel, doublon }) => ({ famille, qr, reference, lot, quantite, manuel, doublon }));
+      const produits = [...this.produits()].reverse().map((p) => this.pourServeur(p));
       const r = await firstValueFrom(this.http.post<{ message: string }>(api(`/mobile/gestion-stock/emplacements/${e.code}`), { envoi: this.envoi, produits }));
       this.emplacement.set(null);
       this.produits.set([]);

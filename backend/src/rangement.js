@@ -38,7 +38,8 @@ const LIBELLE_NIVEAUX = {
   connecteur: 'niveaux 3 et 4 (4 et 5 du bloc E et de la façade A du bloc D), ou blocs G et H',
 };
 // Une palette de cartons de cosses se range en haut, avec les connecteurs ; une cosse séparée en bas
-const typeAttendu = (l) => (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type);
+// bobine_wip : bobine WIP P1 posée sur une place WIP (session « Gestion de stock », 2026-12-25)
+const typeAttendu = (l) => (l.type === 'cosse' && l.palette_cosses_id ? 'carton_cosse' : l.type === 'bobine' && l.bobine_wip ? 'bobine_wip' : l.type);
 // « se range au niveau 0 », « se range aux niveaux 1 et 2 »
 const AU_NIVEAU = {
   bobine: 'au niveau 0',
@@ -162,15 +163,29 @@ function peutPartager(a, b) {
   // Une palette de cosses (cartons et cosses séparées) est seule sur son emplacement : rien ne s'y ajoute
   if ((a.palette_cosses_id ?? null) !== (b.palette_cosses_id ?? null)) return false;
   if (a.type === 'bobine' && b.type === 'bobine') return a.taille_bobine === b.taille_bobine;
-  // connecteurs (provisoire) : seulement la même référence et le même lot
+  // connecteurs (provisoire) : seulement la même référence et le même lot ; sur une même palette de connecteurs,
+  // références et lots mélangés (2026-12-25)
   if (a.type === 'connecteur' && b.type === 'connecteur') {
+    if (a.palette_cosses_id && a.palette_cosses_id === b.palette_cosses_id) return true;
     return String(a.reference).toUpperCase() === String(b.reference).toUpperCase() && String(a.lot) === String(b.lot);
   }
   return a.type === b.type && a.type !== 'bobine';
 }
 
-// Lots comparés comme des nombres (et non comme du texte) ; lots non numériques à la fin
+// Lot pour le FIFO (décision du 2026-12-25) : sans le suffixe qui rend l'étiquette unique (« 202698008-1 » et
+// « 202698008-2 » = le lot 202698008) ; lot double « 202616162-3/202616333-3 » : le plus petit des deux.
+function lotFifo(lot) {
+  const morceaux = String(lot ?? '').split('/').map((x) => x.trim().replace(/-\d{1,4}$/, '')).filter(Boolean);
+  return morceaux.sort(comparerNumeros)[0] ?? '';
+}
+
+// FIFO : le plus petit lot (sans suffixe) d'abord ; même lot = égalité (la date de réception décide ensuite)
 function comparerLots(a, b) {
+  return comparerNumeros(lotFifo(a), lotFifo(b));
+}
+
+// Lots comparés comme des nombres (et non comme du texte) ; lots non numériques à la fin
+function comparerNumeros(a, b) {
   const numA = /^\d+$/.test(a);
   const numB = /^\d+$/.test(b);
   if (numA && numB) {
@@ -182,7 +197,7 @@ function comparerLots(a, b) {
   return a.localeCompare(b, 'fr', { numeric: true });
 }
 
-// Ordre FIFO : plus petit lot, puis réception la plus ancienne
+// Ordre FIFO : plus petit lot (sans suffixe), puis réception la plus ancienne
 function ordreFifo(a, b) {
   return (
     comparerLots(a.lot, b.lot) ||
@@ -354,7 +369,7 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon, { libr
     if (e && !libre && typeEmplacement(emplacement) === 'bloque') {
       return `On ne pose rien en ${emplacement} : ${EMPLACEMENTS_BLOQUES.get(emplacement)}`;
     }
-    if (e && !libre && typeEmplacement(emplacement) === 'bobine_wip') {
+    if (e && !libre && typeEmplacement(emplacement) === 'bobine_wip' && !ligne.bobine_wip) {
       return `${emplacement} (bloc ${e.bloc}, niveau 0) sert aux bobines WIP P1 : les bobines des imports vont dans les blocs A à D`;
     }
     if (e && !libre && !accepteFamille(emplacement, typeAttendu(ligne))) {
@@ -393,7 +408,8 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon, { libr
 //
 // Le FIFO est obligatoire : le magasinier ne choisit ni le lot ni l'emplacement.
 // Ordre des produits pris pour une référence :
-//   1. plus petit lot, puis réception la plus ancienne (FIFO) ;
+//   1. plus petit lot, sans le suffixe de l'étiquette (« 202698008-1 » = lot 202698008), puis réception la plus
+//      ancienne (FIFO) ;
 //   2. même lot et même date = produits identiques : d'abord les produits non rangés et ceux de la
 //      zone tampon (libère le tampon), puis la palette la moins remplie, toutes références comprises
 //      (elle se vide et libère sa place), puis l'emplacement le plus proche de la porte.
@@ -469,6 +485,7 @@ module.exports = {
   capacite,
   peutPartager,
   comparerLots,
+  lotFifo,
   ordreFifo,
   deplier,
   etatMagasin,

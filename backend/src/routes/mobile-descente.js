@@ -9,7 +9,7 @@ const R = require('../rangement');
 const { poserQuantite } = require('./stock');
 const { capaciteTampon } = require('../parametres');
 const { estGestionnaire } = require('../middleware/auth');
-const { lireTicket, lireEmplacement, messageIllisible } = require('../ticket');
+const { lireTicket, lireEmplacement, messageIllisible, lotSansSuffixe } = require('../ticket');
 const { enregistrerMouvements } = require('../historique');
 const D = require('../descentes');
 const { enregistrer, operation } = require('./mobile').outils;
@@ -44,8 +44,24 @@ router.post('/:id/scan', operation('rangement', async (connexion, req) => {
   }
   const ticket = lireTicket(req.body.qr);
   if (!ticket?.cle) return repondre('ticket_illisible', { emplacement_scanne: code, message: ticket ? 'Scannez le QR du bas du ticket vert (il porte le n° du colis).' : messageIllisible(req.body.qr) });
-  const [[x]] = await connexion.query('SELECT * FROM descentes_carton_cosses WHERE descente_id = ? AND ticket = ? FOR UPDATE', [d.id, ticket.cle]);
+  let [[x]] = await connexion.query('SELECT * FROM descentes_carton_cosses WHERE descente_id = ? AND ticket = ? FOR UPDATE', [d.id, ticket.cle]);
   const base = { reference: ticket.reference, lot: ticket.lot, ticket: ticket.cle, emplacement_scanne: code };
+  // Carton de la session « Gestion de stock » : le ticket de ses cosses n'a pas été lu. Un vrai ticket inconnu de la même
+  // référence et du même lot (sans le suffixe) prend la place d'une cosse restante sans ticket
+  if (!x) {
+    const [[connu]] = await connexion.query("SELECT 1 AS oui FROM controles_mobile WHERE ticket = ? AND controle = 'reception' LIMIT 1", [ticket.cle]);
+    const [[s]] = connu ? [[null]] : await connexion.query(
+      `SELECT * FROM descentes_carton_cosses WHERE descente_id = ? AND pose_le IS NULL AND UPPER(reference) = ?
+         AND REGEXP_REPLACE(lot, '-[0-9]{1,4}$', '') = ? AND CAST(SUBSTRING_INDEX(ticket, '|', -1) AS UNSIGNED) >= ?
+       ORDER BY (emplacement = ?) DESC, id LIMIT 1 FOR UPDATE`,
+      [d.id, ticket.reference, lotSansSuffixe(ticket.lot), D.BASE_SANS_TICKET, code]
+    );
+    if (s) {
+      await connexion.query("UPDATE controles_mobile SET ticket = ? WHERE ticket = ? AND controle IN ('reception', 'rangement')", [ticket.cle, s.ticket]);
+      await connexion.query('UPDATE descentes_carton_cosses SET ticket = ?, colis = ? WHERE id = ?', [ticket.cle, ticket.colis, s.id]);
+      x = { ...s, ticket: ticket.cle, colis: ticket.colis };
+    }
+  }
   if (!x) {
     return repondre('mauvais_produit', { ...base, message: `Cette cosse n'est pas une cosse restante du carton n° ${avant.carton} : scannez les tickets des cosses du carton.` });
   }

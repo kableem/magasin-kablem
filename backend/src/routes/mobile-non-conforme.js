@@ -203,6 +203,15 @@ async function deplacerColis(connexion, req, ticket, depuis, vers, commentaire) 
   if (ligne.palette_cosses_id && !ticket.cle) {
     return refuser(connexion, req, { ...base, ligne, message: `Ce ticket n'a pas de n° de colis et le produit est sur une palette : l'application ne peut pas savoir lequel part. Faites d'abord corriger son ticket (Correction des tickets)` });
   }
+  // produit d'une palette dont le ticket n'est pas connu (carton de cosses de la session « Gestion de stock ») : il ne
+  // quitte pas sa palette seul
+  if (ligne.palette_cosses_id && !recu) {
+    return refuser(connexion, req, {
+      ...base, ligne, message: ligne.type === 'cosse'
+        ? `Cette cosse est dans un carton de la palette n° ${ligne.palette_numero} : scannez l'étiquette du carton`
+        : `Ce produit est sur la palette n° ${ligne.palette_numero} mais son ticket n'est pas connu : appelez le chef`,
+    });
+  }
   if (!estZoneNc(depuis)) {
     const sortie = await K.sortieSurLeParcours(connexion, depuis, [ligne.id]);
     if (sortie) return refuser(connexion, req, { ...base, ligne, message: `${ticket.reference} est sur le parcours d'une sortie en cours (${sortie.quantite} × ${sortie.reference}) : attendez la fin ou l'annulation de cette sortie` });

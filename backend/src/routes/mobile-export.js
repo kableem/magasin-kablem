@@ -86,7 +86,8 @@ const pourTelephone = (p) => p && {
   ...p,
   uuid: undefined,
   utilisateur_id: undefined,
-  lignes: p.lignes.map(({ placement_id, reception_id, ...l }) => l),
+  // le lot sans le suffixe de l'étiquette : c'est lui qui compte pour le FIFO (« 202698008-1 » → « 202698008 »)
+  lignes: p.lignes.map(({ placement_id, reception_id, ...l }) => ({ ...l, lot: lotSansSuffixe(l.lot) })),
 };
 
 function verifierProprietaire(p, utilisateur) {
@@ -248,8 +249,10 @@ router.post('/:id/annuler', async (req, res, next) => {
 // Administrateur : le produit scanné (même référence, mais autre lot ou autre emplacement que le FIFO)
 // est-il libre ici ? Si oui, il est pris et remplace autant de produits du parcours FIFO, les plus récents
 // d'abord. Renvoie { quantite, lot, remplaces } ou null (rien de libre : les contrôles habituels s'appliquent).
-async function prendreHorsFifo(connexion, p, ticket, scanne) {
-  const aPrendre = p.lignes.filter((l) => !l.valide).reduce((t, l) => t + l.quantite - l.preleves, 0);
+// Même lot sans le suffixe (« 202698008-2 » quand le FIFO attend « 202698008-1 », tout le monde) : horsFifo false et
+// aRemplacer = les prélèvements de ce lot à cet emplacement ; la prise est notée sur la vraie ligne du stock du produit.
+async function prendreHorsFifo(connexion, p, ticket, scanne, { horsFifo = true, aRemplacer = null } = {}) {
+  const aPrendre = (aRemplacer ?? p.lignes).filter((l) => !l.valide).reduce((t, l) => t + l.quantite - l.preleves, 0);
   if (aPrendre <= 0) return null;
 
   // Déjà dans cette sortie, ou réservé par une autre sortie en préparation
@@ -273,11 +276,11 @@ async function prendreHorsFifo(connexion, p, ticket, scanne) {
   // Le parcours FIFO est réduit d'autant, en commençant par les produits les plus récents
   const remplaces = [];
   let reste = quantite;
-  for (const l of p.lignes.filter((x) => !x.valide && x.placement_id !== choisi.id).sort((a, b) => b.ordre - a.ordre)) {
+  for (const l of (aRemplacer ?? p.lignes).filter((x) => !x.valide && x.placement_id !== choisi.id).sort((a, b) => b.ordre - a.ordre)) {
     const retire = Math.min(reste, l.quantite - l.preleves);
     if (retire <= 0) continue;
     reste -= retire;
-    remplaces.push(`${retire} × lot ${l.lot} en ${code(l.emplacement)}`);
+    remplaces.push(`${retire} × lot ${lotSansSuffixe(l.lot)} en ${code(l.emplacement)}`);
     const nouvelle = l.quantite - retire;
     if (nouvelle === 0) {
       await connexion.query('DELETE FROM preparation_lignes WHERE id = ?', [l.id]);
@@ -295,16 +298,16 @@ async function prendreHorsFifo(connexion, p, ticket, scanne) {
   const meme = p.lignes.find((l) => l.placement_id === choisi.id);
   if (meme) {
     await connexion.query(
-      'UPDATE preparation_lignes SET quantite = quantite + ?, preleves = preleves + ?, hors_fifo = 1 WHERE id = ?',
-      [quantite, quantite, meme.id]
+      'UPDATE preparation_lignes SET quantite = quantite + ?, preleves = preleves + ?, hors_fifo = GREATEST(hors_fifo, ?) WHERE id = ?',
+      [quantite, quantite, horsFifo ? 1 : 0, meme.id]
     );
   } else {
     await connexion.query(
       `INSERT INTO preparation_lignes
          (preparation_id, ordre, placement_id, reception_id, lot, date_reception, emplacement, quantite, preleves, valide, hors_fifo, date_validation)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, NOW())`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW())`,
       [p.id, Math.max(0, ...p.lignes.map((l) => l.ordre)) + 1, choisi.id, choisi.reception_id, choisi.lot,
-        choisi.date_reception.replace('T', ' '), choisi.emplacement, quantite, quantite]
+        choisi.date_reception.replace('T', ' '), choisi.emplacement, quantite, quantite, horsFifo ? 1 : 0]
     );
   }
   return { quantite, lot: choisi.lot, remplaces };
@@ -419,9 +422,11 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     const urgente = urgence.affectedRows > 0;
     // Cosses prises dans un carton neuf (en haut) : les cosses restantes de ce carton doivent descendre tout de suite
     const [prises] = await connexion.query(
-      "SELECT ticket FROM controles_mobile WHERE preparation_id = ? AND controle = 'export' AND resultat = 'prelevement_ok' AND ticket IS NOT NULL",
+      "SELECT ticket, reference, lot, emplacement_scanne AS emplacement FROM controles_mobile WHERE preparation_id = ? AND controle = 'export' AND resultat = 'prelevement_ok' AND ticket IS NOT NULL",
       [p.id]
     );
+    // cosses prises dans un carton de la session « Gestion de stock » (tickets pas lus) : leur vrai ticket est noté
+    await D.attribuerTickets(connexion, [...prises, { ticket: ticket.cle, reference: ticket.reference, lot: ticket.lot, emplacement: scanne }]);
     const idsDescentes = await D.creerDescentes(connexion, {
       tickets: [...prises.map((x) => x.ticket), ticket.cle], preparationId: p.id, exportId, utilisateurId: req.utilisateur.id,
     });
@@ -447,7 +452,7 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     if (!prise) return null;
     p = await chargerPreparation(connexion, p.id, true);
     donneesScan.reception_id = p.lignes.find((l) => l.hors_fifo && l.emplacement === scanne && l.lot === prise.lot)?.reception_id ?? null;
-    const choix = `Hors FIFO : ${prise.quantite} × ${p.reference} lot ${prise.lot} pris en ${code(scanne)}` +
+    const choix = `Hors FIFO : ${prise.quantite} × ${p.reference} lot ${lotSansSuffixe(prise.lot)} pris en ${code(scanne)}` +
       (prise.remplaces.length ? ` à la place de ${prise.remplaces.join(', ')}. ` : '. ');
     if (p.restants > 0) {
       return repondre('prelevement_ok', { ...donneesScan, message: `${choix}Encore ${p.restants} prélèvement(s) : ${ou(restants())}.` });
@@ -475,12 +480,37 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     });
   }
 
-  // Bon emplacement : est-ce le bon produit, et le lot imposé par le FIFO ?
-  const ligne = ici.find(memeProduit);
+  // Même lot sans le suffixe (« 202698008-2 » au lieu de « 202698008-1 ») : c'est le même lot pour le FIFO. Le produit
+  // scanné est pris sur sa propre ligne du stock, à la place du prélèvement prévu de ce lot ici (pas hors FIFO).
+  const priseMemeLot = async () => {
+    if (!ticket.lot || ticket.reference !== p.reference.toUpperCase()) return null;
+    const memes = ici.filter((l) => lotSansSuffixe(l.lot) === lotSansSuffixe(ticket.lot));
+    if (!memes.length) return null;
+    const prise = await prendreHorsFifo(connexion, p, ticket, scanne, { horsFifo: false, aRemplacer: memes });
+    if (!prise) return null;
+    p = await chargerPreparation(connexion, p.id, true);
+    donneesScan.reception_id = p.lignes.find((l) => l.valide && l.emplacement === scanne && l.lot === prise.lot)?.reception_id ?? null;
+    const fait = `${ticket.colis ? `Colis n° ${ticket.colis} pris` : 'Pris'} : ${p.reference} lot ${lotSansSuffixe(prise.lot)} en ${code(scanne)}. `;
+    if (p.restants > 0) {
+      return repondre('prelevement_ok', { ...donneesScan, message: `${fait}Encore ${p.restants} prélèvement(s) : ${ou(restants())}.` });
+    }
+    return terminer(fait);
+  };
+
+  // Bon emplacement : est-ce le bon produit, et le lot imposé par le FIFO ? Même lot sans le suffixe, sans ligne de stock à
+  // lui ici (carton de cosses de plusieurs suffixes, étiquette refaite…) : c'est le prélèvement prévu de ce lot.
+  const memeLotPrevu = () => (ticket.lot && ticket.reference === p.reference.toUpperCase()
+    ? ici.find((l) => lotSansSuffixe(l.lot) === lotSansSuffixe(ticket.lot)) : null);
+  let ligne = ici.find(memeProduit);
+  if (!ligne) {
+    const memeLotIci = await priseMemeLot();
+    if (memeLotIci) return memeLotIci;
+    ligne = memeLotPrevu();
+  }
   if (!ligne) {
     const prise = await priseAdmin();
     if (prise) return prise;
-    const attendus = [...new Set(ici.map((l) => l.lot))].join(' ou ');
+    const attendus = [...new Set(ici.map((l) => lotSansSuffixe(l.lot)))].join(' ou ');
     const message = ticket.reference !== p.reference
       ? `Mauvais produit : ${ticket.reference} au lieu de ${p.reference}. En ${code(scanne)}, prenez ${p.reference} lot ${attendus}.`
       : `FIFO : le lot ${ticket.lot} n'est pas celui à sortir. En ${code(scanne)}, prenez le lot ${attendus} (${estPlaceWip(scanne) ? 'bobine WIP P1 : elle sort en premier' : 'le plus ancien'}).`;
@@ -511,14 +541,14 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
   if (!complet) {
     return repondre('prelevement_ok', {
       ...donneesScan,
-      message: `${double}${ticket.colis ? `Colis n° ${ticket.colis} pris` : 'Pris'} : ${preleves}/${ligne.quantite} en ${code(scanne)}. Prenez encore ${ligne.quantite - preleves} colis du lot ${ligne.lot} ici.`,
+      message: `${double}${ticket.colis ? `Colis n° ${ticket.colis} pris` : 'Pris'} : ${preleves}/${ligne.quantite} en ${code(scanne)}. Prenez encore ${ligne.quantite - preleves} colis du lot ${lotSansSuffixe(ligne.lot)} ici.`,
     });
   }
 
   if (p.restants > 0) {
     return repondre('prelevement_ok', {
       ...donneesScan,
-      message: `${double}Prenez ${ligne.quantite} × ${p.reference} lot ${ligne.lot} en ${code(scanne)}. Encore ${p.restants} prélèvement(s) : ${ou(restants())}.`,
+      message: `${double}Prenez ${ligne.quantite} × ${p.reference} lot ${lotSansSuffixe(ligne.lot)} en ${code(scanne)}. Encore ${p.restants} prélèvement(s) : ${ou(restants())}.`,
     });
   }
 

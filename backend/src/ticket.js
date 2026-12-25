@@ -126,8 +126,9 @@ function sansUnicite(t) {
   if (!t) return t;
   return { reference: t.reference, lot: t.lot, quantite: 1, confection: t.confection ?? t.quantite, colis: null, suffixe: null, cle: null };
 }
-// Lot de la base sans son suffixe (« 202613167-1 » → « 202613167 »)
-const lotSansSuffixe = (lot) => String(lot ?? '').trim().replace(/-\d{1,4}$/, '');
+// Lot de la base sans son suffixe (« 202613167-1 » → « 202613167 ») ; lot double « 202616162-3/202616333-3 » →
+// « 202616162/202616333 »
+const lotSansSuffixe = (lot) => String(lot ?? '').split('/').map((x) => x.trim().replace(/-\d{1,4}$/, '')).join('/');
 
 // QR « Codice Articolo » du ticket : la référence seule (ex. « F0391 »)
 const estQrArticle = (texte) => estReference(String(texte ?? '').trim());

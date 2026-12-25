@@ -7,6 +7,35 @@
 const R = require('./rangement');
 const { occupation } = require('./routes/stock');
 const { capaciteTampon } = require('./parametres');
+const { lotSansSuffixe } = require('./ticket');
+
+// Cosse d'un carton entré par la session « Gestion de stock » (2026-12-25) : son ticket n'a pas été lu, son identifiant
+// est « REF|lot|1000000+n » (jamais celui d'une vraie étiquette, 6 chiffres au plus)
+const BASE_SANS_TICKET = 1000000;
+const sansTicket = (ticket) => Number(String(ticket ?? '').split('|').pop()) >= BASE_SANS_TICKET;
+
+// Cosses prises à l'export avec leur vrai ticket, inconnu de l'application : si elles viennent d'un carton dont les tickets
+// n'ont pas été lus (même référence, même lot sans le suffixe, carton à l'emplacement scanné), le vrai ticket remplace
+// l'identifiant d'une de ses cosses. Le carton est alors reconnu comme ouvert (descente des cosses restantes).
+// prises : [{ ticket, reference, lot, emplacement }]
+async function attribuerTickets(connexion, prises) {
+  for (const x of prises) {
+    if (!x?.ticket || !x.emplacement || sansTicket(x.ticket)) continue;
+    const [[connu]] = await connexion.query("SELECT 1 AS oui FROM controles_mobile WHERE ticket = ? AND controle = 'reception' LIMIT 1", [x.ticket]);
+    if (connu) continue;
+    const [[c]] = await connexion.query(
+      `SELECT c.ticket FROM controles_mobile c JOIN cartons ca ON ca.id = c.carton_id
+       WHERE c.controle = 'reception' AND ca.statut = 'range' AND ca.contenu = 'cosse' AND ca.emplacement = ?
+         AND UPPER(c.reference) = ? AND REGEXP_REPLACE(c.lot, '-[0-9]{1,4}$', '') = ?
+         AND CAST(SUBSTRING_INDEX(c.ticket, '|', -1) AS UNSIGNED) >= ?
+         AND NOT EXISTS (SELECT 1 FROM controles_mobile e WHERE e.ticket = c.ticket AND e.controle = 'export' AND e.resultat IN ('prelevement_ok', 'sortie_terminee'))
+         AND NOT EXISTS (SELECT 1 FROM descentes_carton_cosses d WHERE d.ticket = c.ticket)
+       ORDER BY c.id LIMIT 1 FOR UPDATE`,
+      [x.emplacement, String(x.reference ?? '').toUpperCase(), lotSansSuffixe(x.lot), BASE_SANS_TICKET]
+    );
+    if (c) await connexion.query("UPDATE controles_mobile SET ticket = ? WHERE ticket = ? AND controle IN ('reception', 'rangement')", [x.ticket, c.ticket]);
+  }
+}
 
 // Cosses encore dans le carton : reçues dedans, au stock, ni sorties ni déjà descendues
 async function cossesRestantes(connexion, cartonId) {
@@ -90,7 +119,8 @@ async function vueDescente(connexion, id) {
     'SELECT ticket, colis, reference, lot, emplacement, pose_le IS NOT NULL AS posee FROM descentes_carton_cosses WHERE descente_id = ? ORDER BY colis, id',
     [id]
   );
-  const liste = cosses.map((x) => ({ ...x, posee: !!x.posee }));
+  // cosse dont le ticket n'a pas été lu (carton de la session « Gestion de stock ») : pas de n° de colis connu
+  const liste = cosses.map((x) => ({ ...x, colis: sansTicket(x.ticket) ? null : x.colis, posee: !!x.posee }));
   return {
     ...d,
     cosses: liste,
@@ -112,4 +142,4 @@ async function descenteEnCours(connexion, utilisateurId) {
 const texteDescente = (v) =>
   `Carton n° ${v.carton} ouvert : descendez ${v.restantes > 1 ? `les ${v.restantes} cosses restantes` : 'la cosse restante'} (${v.reference} lot ${v.lot}) en ${v.emplacements.join(', ')} — scannez l'emplacement, puis le ticket de chaque cosse.`;
 
-module.exports = { cossesRestantes, creerDescentes, vueDescente, descenteEnCours, texteDescente };
+module.exports = { BASE_SANS_TICKET, sansTicket, attribuerTickets, cossesRestantes, creerDescentes, vueDescente, descenteEnCours, texteDescente };
