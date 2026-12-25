@@ -1,21 +1,27 @@
 // Session « Gestion de stock » sur le mobile (migration 052, décision du 2026-12-09).
-// Pour mettre le stock réel du magasin dans l'application : l'étiquette de l'emplacement, les produits posés dessus,
-// puis « Terminer » : tout entre au stock à cet emplacement.
+// Pour mettre le stock réel du magasin dans l'application : les produits posés sur un emplacement sont scannés, puis
+// l'étiquette de l'emplacement (à la fin, décision du 2026-12-25 : plus rapide) : tout entre au stock à cet emplacement.
 // Compte « gestion de stock » (plusieurs téléphones à la fois) et administrateur seulement.
 //
 //   GET  /api/mobile/gestion-stock/emplacements/:code   l'emplacement scanné et ce que l'application y a déjà
 //   POST /api/mobile/gestion-stock/lire { qr }          ce que dit un QR (ticket vert, étiquette de carton, sinon rien)
 //                                                       et s'il a déjà été scanné (étiquettes en double)
-//   POST /api/mobile/gestion-stock/verifier { code, produits }   les règles du magasin, sans rien enregistrer
-//   POST /api/mobile/gestion-stock/emplacements/:code   { envoi, produits: [...] }  « Terminer » : produits ajoutés au stock
+//   POST /api/mobile/gestion-stock/verifier { produits }         à chaque produit scanné : les produits de la liste
+//                                                       peuvent-ils aller ensemble sur un même emplacement ? (sans rien enregistrer)
+//   POST /api/mobile/gestion-stock/verifier { code, produits }   les règles du magasin pour cet emplacement
+//   POST /api/mobile/gestion-stock/emplacements/:code   { envoi, produits: [...] }  étiquette de l'emplacement scannée à
+//                                                       la fin : produits ajoutés au stock
 //
-// Règles du magasin (décision du 2026-12-25) : contrôlées comme partout (rangement.js, verifierPlan) à chaque produit
-// ajouté et au « Terminer » : niveau de chaque famille, places bloquées, 6 petites / 2 moyennes / 1 grande bobine par
+// Règles du magasin (décision du 2026-12-25) : à chaque produit scanné, la liste seule (l'emplacement n'est pas encore
+// connu) : une seule taille de bobine, 6 petites / 2 moyennes / 1 grande au plus, 10 cosses plates et 3 axiales, familles
+// qui ne vont pas ensemble, carton en double. À l'étiquette de l'emplacement, tout comme partout (rangement.js,
+// verifierPlan), avec ce qui y est déjà : niveau de chaque famille, places bloquées, 6 petites / 2 moyennes / 1 grande bobine par
 // palette (une seule taille), 10 cosses plates et 3 axiales, palette de cartons de cosses ou de connecteurs seule sur
 // son emplacement, places réservées, règle « rangement libre » de la page Règles. Refusé : rien n'est enregistré.
 // Une étiquette déjà scannée (le téléphone a demandé confirmation), un ticket manuel ou un QR inconnu restent acceptés.
 //   - Bobine sur une place WIP P1 (niveau 0 des blocs E à G) : bobine WIP P1, niveau 1, 2 ou 3 choisi (comme au
-//     « Retour WIP P1 », table retours_wip) ; elle sort en premier.
+//     « Retour WIP P1 », table retours_wip ; le téléphone le demande quand l'emplacement scanné est une place WIP) ;
+//     elle sort en premier.
 //   - Carton de cosses : l'étiquette du carton (QR de l'application : référence, lot(s), pièces, date) ; le nombre de
 //     cosses est tapé une fois (par lot). Le carton devient un vrai carton sur une palette de cartons de cosses
 //     (celle déjà posée sur l'emplacement, sinon une nouvelle) : « Ranger le magasin », l'export (carton ouvert, cosses
@@ -164,48 +170,95 @@ async function paletteIci(connexion, code, famille) {
   return p ?? null;
 }
 
-// Règles du magasin pour ces produits posés en `code` (avec ce qui y est déjà) : message de refus ou null.
-// Renvoie aussi le catalogue et les palettes trouvées (pour l'enregistrement).
-async function controler(connexion, code, produits) {
-  const catalogue = await typesDuCatalogue(connexion, produits.map((p) => p.reference));
-  const wip = estPlaceWip(code);
-  const palettes = { carton_cosse: await paletteIci(connexion, code, 'carton_cosse'), connecteur: await paletteIci(connexion, code, 'connecteur') };
-  const cartonsVus = new Set();
-  for (const p of produits) {
-    if (p.famille === 'bobine' && wip && !p.niveau) {
-      return { refus: `${p.reference} : ${nomEmplacement(code)} est une place WIP P1, choisissez le niveau de la bobine (1, 2 ou 3)`, catalogue, palettes };
-    }
-    const e = p.famille === 'carton_cosse' && p.qr && !p.manuel ? C.lireEtiquetteCarton(p.qr) : null;
-    if (e) {
-      if (cartonsVus.has(e.date)) return { refus: `Le carton ${p.reference} est deux fois dans la liste : retirez le double`, catalogue, palettes };
-      cartonsVus.add(e.date);
-      const [[k]] = await connexion.query(`${C.SELECT_CARTON} WHERE c.date_etiquette = ?`, [e.date]);
-      const ou = k ? await emplacementDuCarton(connexion, k) : null;
-      if (ou) return { refus: `Le carton n° ${k.numero} (${p.reference}) est déjà au stock en ${nomEmplacement(ou)} : retirez-le de la liste`, catalogue, palettes };
-    }
-  }
-  const lignes = produits.map((p, i) => {
+// Lignes « à ranger » pour rangement.js (une par produit de la liste)
+function lignesDuControle(produits, catalogue, palettes, wip) {
+  return produits.map((p, i) => {
     const connu = catalogue.get(p.reference);
     const type = p.famille === 'carton_cosse' ? 'cosse' : p.famille;
     return {
-      id: i + 1, reference: p.reference, lot: p.lot, type, quantite: p.quantite,
+      id: i + 1, reference: p.reference, lot: p.lot, type, quantite: p.quantite, famille: p.famille,
       taille_bobine: type === 'bobine' ? (connu?.type === 'bobine' ? connu.taille_bobine : 'petite') : null,
       type_cosse: type === 'cosse' ? (connu?.type === 'cosse' ? connu.type_cosse : 'plat') : null,
       palette_cosses_id: p.famille in NOUVELLE_PALETTE ? palettes[p.famille]?.id ?? NOUVELLE_PALETTE[p.famille] : null,
       bobine_wip: type === 'bobine' && wip,
     };
   });
-  const erreur = await G.refusDestination(connexion, lignes, code, new Map());
+}
+
+// Le même carton (même étiquette) deux fois dans la liste : message ; sinon null
+function cartonEnDouble(produits) {
+  const vus = new Set();
+  for (const p of produits) {
+    const e = p.famille === 'carton_cosse' && p.qr && !p.manuel ? C.lireEtiquetteCarton(p.qr) : null;
+    if (!e) continue;
+    if (vus.has(e.date)) return `Le carton ${p.reference} est deux fois dans la liste : retirez le double`;
+    vus.add(e.date);
+  }
+  return null;
+}
+
+const PLURIEL_TAILLE = { petite: 'petites bobines', moyenne: 'bobines moyennes', grande: 'grandes bobines' };
+const NOM_FAMILLE = { bobine: 'bobine', cosse: 'cosse séparée', carton_cosse: 'carton de cosses', connecteur: 'connecteur' };
+
+// Produits scannés, emplacement pas encore connu : peuvent-ils aller ensemble sur un même emplacement vide ?
+// Mêmes règles que rangement.js (peutPartager, capacite) ; message de refus ou null.
+async function controlerListe(connexion, produits) {
+  const double = cartonEnDouble(produits);
+  if (double) return double;
+  const lignes = lignesDuControle(produits, await typesDuCatalogue(connexion, produits.map((p) => p.reference)), {}, false);
+  const poses = [];
+  for (const l of lignes) {
+    const autre = poses.find((o) => !R.peutPartager(o, l));
+    if (autre) {
+      if (autre.type === 'bobine' && l.type === 'bobine') {
+        return `Bobines de tailles différentes : ${autre.reference} (${PLURIEL_TAILLE[autre.taille_bobine]}) et ${l.reference} (${PLURIEL_TAILLE[l.taille_bobine]}) ; une palette n'a qu'une seule taille`;
+      }
+      return `${autre.reference} (${NOM_FAMILLE[autre.famille]}) et ${l.reference} (${NOM_FAMILLE[l.famille]}) ne vont pas sur le même emplacement : terminez d'abord cet emplacement`;
+    }
+    const meme = poses.filter((o) => (l.type === 'cosse' && !l.palette_cosses_id ? R.estAxiale(o) === R.estAxiale(l) : true));
+    const n = meme.reduce((t, o) => t + o.quantite, 0) + l.quantite;
+    const max = R.capacite(l);
+    if (n > max) {
+      if (l.type === 'bobine') return `${n} ${PLURIEL_TAILLE[l.taille_bobine]} : une palette en contient au maximum ${max}`;
+      return `${n} cosses ${R.estAxiale(l) ? 'axiales' : 'plates'} : une palette en contient au maximum ${max}`;
+    }
+    poses.push(l);
+  }
+  return null;
+}
+
+// Règles du magasin pour ces produits posés en `code` (avec ce qui y est déjà) : message de refus ou null.
+// Renvoie aussi le catalogue et les palettes trouvées (pour l'enregistrement).
+async function controler(connexion, code, produits) {
+  const catalogue = await typesDuCatalogue(connexion, produits.map((p) => p.reference));
+  const wip = estPlaceWip(code);
+  const palettes = { carton_cosse: await paletteIci(connexion, code, 'carton_cosse'), connecteur: await paletteIci(connexion, code, 'connecteur') };
+  const double = cartonEnDouble(produits);
+  if (double) return { refus: double, catalogue, palettes };
+  for (const p of produits) {
+    if (p.famille === 'bobine' && wip && !p.niveau) {
+      return { refus: `${p.reference} : ${nomEmplacement(code)} est une place WIP P1, choisissez le niveau de la bobine (1, 2 ou 3)`, catalogue, palettes };
+    }
+    const e = p.famille === 'carton_cosse' && p.qr && !p.manuel ? C.lireEtiquetteCarton(p.qr) : null;
+    if (e) {
+      const [[k]] = await connexion.query(`${C.SELECT_CARTON} WHERE c.date_etiquette = ?`, [e.date]);
+      const ou = k ? await emplacementDuCarton(connexion, k) : null;
+      if (ou) return { refus: `Le carton n° ${k.numero} (${p.reference}) est déjà au stock en ${nomEmplacement(ou)} : retirez-le de la liste`, catalogue, palettes };
+    }
+  }
+  const erreur = await G.refusDestination(connexion, lignesDuControle(produits, catalogue, palettes, wip), code, new Map());
   return { refus: erreur, catalogue, palettes };
 }
 
-// POST /verifier { code, produits } : les règles, sans rien enregistrer (à chaque produit ajouté sur le téléphone)
+// POST /verifier { code?, produits } : les règles, sans rien enregistrer. Sans code (à chaque produit scanné sur le
+// téléphone, l'emplacement n'est pas encore connu) : la liste seule ; avec code : tout, pour cet emplacement.
 router.post('/verifier', async (req, res, next) => {
   try {
-    const code = await codeValide(db, req.body?.code);
     const brut = Array.isArray(req.body?.produits) ? req.body.produits : [];
     if (brut.length > MAX_PRODUITS) throw refus(400, `${MAX_PRODUITS} produits au maximum par emplacement`);
-    const { refus: message } = await controler(db, code, brut.map(lireProduit));
+    const produits = brut.map(lireProduit);
+    const vide = req.body?.code === undefined || req.body?.code === null || req.body?.code === '';
+    const message = vide ? await controlerListe(db, produits) : (await controler(db, await codeValide(db, req.body.code), produits)).refus;
     if (message) return res.status(409).json({ message: `${message.replace(/\.$/, '')}.` });
     res.json({ ok: true });
   } catch (err) { next(err); }
@@ -331,11 +384,12 @@ router.post('/emplacements/:code', async (req, res, next) => {
     if (brut.length > MAX_PRODUITS) throw refus(400, `${MAX_PRODUITS} produits au maximum par emplacement`);
 
     // Envoi déjà reçu (réseau coupé pendant la réponse) : rien n'est ajouté deux fois
-    const [[deja]] = await connexion.query('SELECT COUNT(*) AS n, SUM(quantite) AS total FROM saisies_stock WHERE envoi = ?', [envoi]);
+    // (message : l'emplacement où ils sont allés, même si une autre étiquette d'emplacement est scannée ensuite)
+    const [[deja]] = await connexion.query('SELECT COUNT(*) AS n, SUM(quantite) AS total, MIN(emplacement) AS emplacement FROM saisies_stock WHERE envoi = ?', [envoi]);
     if (Number(deja.n)) {
       await connexion.commit();
       const total = Number(deja.total);
-      return res.json({ code, total, rejoue: true, message: `${nomEmplacement(code)} : ${total} produit${total > 1 ? 's' : ''} déjà ajouté${total > 1 ? 's' : ''} au stock.` });
+      return res.json({ code: deja.emplacement, total, rejoue: true, message: `${nomEmplacement(deja.emplacement)} : ${total} produit${total > 1 ? 's' : ''} déjà ajouté${total > 1 ? 's' : ''} au stock.` });
     }
 
     const produits = brut.map(lireProduit);
