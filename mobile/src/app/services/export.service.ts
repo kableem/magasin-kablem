@@ -12,10 +12,40 @@ export class ExportService {
   private http = inject(HttpClient);
 
   // demandeId : sortie pour une demande du filiste (elle passe « en préparation », puis « servie »)
-  preparer(reference: string, quantite: number, destination: Destination, demandeId?: number): Promise<PreparationExport> {
+  // mode : connecteurs, par carton entier (comme avant) ou par sachet (la quantité compte en sachets)
+  preparer(reference: string, quantite: number, destination: Destination, demandeId?: number, mode: 'carton' | 'sachet' = 'carton'): Promise<PreparationExport> {
     return firstValueFrom(
-      this.http.post<PreparationExport>(api('/mobile/export/preparer'), { uuid: nouvelUuid(), reference, quantite, destination, demande_id: demandeId })
+      this.http.post<PreparationExport>(api('/mobile/export/preparer'), { uuid: nouvelUuid(), reference, quantite, destination, demande_id: demandeId, mode })
     );
+  }
+
+  // Sortie par sachet : le ticket du sachet pris dans le carton ouvert
+  sachet(id: number, qr: string, saisieManuelle: boolean): Promise<ResultatControle> {
+    return firstValueFrom(
+      this.http.post<ResultatControle>(api(`/mobile/export/${id}/sachet`), { uuid: nouvelUuid(), qr, saisie_manuelle: saisieManuelle })
+    );
+  }
+
+  // « Pas de ticket de carton » : un sachet du carton compté (à son emplacement)
+  compterSachet(id: number, emplacement: string, qr: string, saisieManuelle: boolean): Promise<ResultatControle> {
+    return firstValueFrom(
+      this.http.post<ResultatControle>(api(`/mobile/export/${id}/compter-sachet`), { uuid: nouvelUuid(), emplacement, qr, saisie_manuelle: saisieManuelle })
+    );
+  }
+
+  // Tous les sachets comptés : le ticket du carton est créé (pièces = somme des sachets), à imprimer sur le web
+  creerCarton(id: number): Promise<ResultatControle> {
+    return firstValueFrom(this.http.post<ResultatControle>(api(`/mobile/export/${id}/creer-carton`), { uuid: nouvelUuid() }));
+  }
+
+  // Le comptage en cours est abandonné (rien n'est créé)
+  annulerComptage(id: number): Promise<PreparationExport> {
+    return firstValueFrom(this.http.post<PreparationExport>(api(`/mobile/export/${id}/compter-annuler`), {}));
+  }
+
+  // Sortie par sachet : le carton ouvert n'est pas le bon (aucun sachet pris dedans)
+  changerCarton(id: number): Promise<PreparationExport> {
+    return firstValueFrom(this.http.post<PreparationExport>(api(`/mobile/export/${id}/changer-carton`), {}));
   }
 
   // Références en stock qui contiennent le texte tapé (saisie au clavier), avec la quantité disponible

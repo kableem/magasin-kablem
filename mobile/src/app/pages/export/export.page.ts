@@ -159,7 +159,7 @@ function lireFamilleDemandes(): string {
           @if (suggestions().length) {
             <div class="suggestions" role="listbox" aria-label="Références en stock">
               @for (s of suggestions(); track s.reference) {
-                <button type="button" role="option" (click)="choisirReference(s.reference)">
+                <button type="button" role="option" (click)="choisirReference(s.reference, s.type)">
                   <b class="mono">{{ s.reference }}</b>
                   <small>{{ nombre(s.disponible) }} en stock</small>
                 </button>
@@ -169,7 +169,20 @@ function lireFamilleDemandes(): string {
             <p class="aucune">Aucune référence en stock ne contient « {{ reference }} ».</p>
           }
 
-          <label class="k-libelle">Quantité</label>
+          @if (typeReference() === 'connecteur') {
+            <!-- connecteurs : le carton entier, ou des sachets pris dans un carton (son ticket est refait) -->
+            <label class="k-libelle">Sortir par</label>
+            <div class="modes" role="radiogroup" aria-label="Carton ou sachet">
+              <button type="button" role="radio" [attr.aria-checked]="modeSortie() === 'carton'" [class.actif]="modeSortie() === 'carton'" (click)="modeSortie.set('carton')">
+                <ion-icon name="cube-outline"></ion-icon><b>Carton</b><small>le carton entier sort</small>
+              </button>
+              <button type="button" role="radio" [attr.aria-checked]="modeSortie() === 'sachet'" [class.actif]="modeSortie() === 'sachet'" (click)="modeSortie.set('sachet')">
+                <ion-icon name="layers-outline"></ion-icon><b>Sachet</b><small>sachets pris dans un carton</small>
+              </button>
+            </div>
+          }
+
+          <label class="k-libelle">Quantité{{ typeReference() === 'connecteur' ? (modeSortie() === 'sachet' ? ' (sachets)' : ' (cartons)') : '' }}</label>
           <div class="quantite">
             <button type="button" [disabled]="quantite <= 1" (click)="quantite = max(1, quantite - 1)" aria-label="Moins"><ion-icon name="remove"></ion-icon></button>
             <output class="valeur" aria-live="polite" aria-label="Quantité">{{ quantite }}</output>
@@ -204,6 +217,19 @@ function lireFamilleDemandes(): string {
           }
           @if (p.statut === 'en_cours') {
             <!-- 2. Sortie en cours : le scan en haut, une seule caméra (emplacement, puis produit) -->
+            @if (p.mode === 'sachet') {
+              <!-- sortie par sachet : emplacement, ticket du carton, puis ticket de chaque sachet pris dedans ;
+                   « Pas de ticket de carton » : ticket de chaque sachet du carton (comptage), puis son ticket imprimé -->
+              <app-scanner
+                [actif]="!envoi()"
+                [attendu]="p.carton || emplacement() ? 'ticket' : 'emplacement'"
+                [consigne]="p.carton ? 'Ticket du sachet pris · carton n° ' + p.carton.colis + ' (' + p.carton.pieces + ' pièces)' : emplacement() ? (enComptage() ? 'Ticket de chaque sachet du carton · ' + (p.comptage?.sachets ?? 0) + ' compté(s)' : 'Ticket du carton · lot ' + (prochain()?.lot ?? '') + (prochain()?.carton?.entame ? ' · carton entamé n° ' + prochain()?.carton?.colis : '') + (prochain()?.carton?.ticket_a_imprimer ? ' (ticket à imprimer : Tickets connecteurs, web)' : '')) : 'Étiquette de ' + ((prochain()?.emplacement | empl) || 'l\\'emplacement')"
+                [cible]="p.carton || emplacement() ? null : (prochain()?.emplacement ?? null)"
+                [compteur]="(p.sachets_pris ?? 0) + '/' + p.quantite"
+                [resultat]="resultat()"
+                (lecture)="p.carton ? lireSachet($event) : emplacement() ? (enComptage() ? compterSachet($event) : lireProduit($event)) : lireEmplacement($event)"
+              ></app-scanner>
+            } @else {
             <app-scanner
               [actif]="!envoi()"
               [attendu]="emplacement() ? 'ticket' : 'emplacement'"
@@ -214,16 +240,21 @@ function lireFamilleDemandes(): string {
               [resultat]="resultat()"
               (lecture)="emplacement() ? lireProduit($event) : lireEmplacement($event)"
             ></app-scanner>
+            }
           }
           <section class="resume k-apparait" [attr.data-statut]="p.statut">
             <svg class="anneau" viewBox="0 0 44 44" aria-hidden="true">
               <circle cx="22" cy="22" r="18" class="fond-anneau"></circle>
               <circle cx="22" cy="22" r="18" class="valeur" [attr.stroke-dasharray]="113.1" [attr.stroke-dashoffset]="113.1 * (1 - avancement())"></circle>
             </svg>
-            <span class="compte">{{ p.lignes.length - p.restants }}<small>/{{ p.lignes.length }}</small></span>
+            @if (p.mode === 'sachet') {
+              <span class="compte">{{ p.sachets_pris ?? 0 }}<small>/{{ p.quantite }}</small></span>
+            } @else {
+              <span class="compte">{{ p.lignes.length - p.restants }}<small>/{{ p.lignes.length }}</small></span>
+            }
             <div class="infos">
               <strong class="mono">{{ p.quantite }} × {{ p.reference }}</strong>
-              <small>{{ libelleType(p) }}</small>
+              <small>{{ libelleType(p) }}{{ p.mode === 'sachet' ? ' · par sachet' + (p.pieces_sorties ? ' · ' + nombre(p.pieces_sorties) + ' pièces sorties' : '') : '' }}</small>
               <span class="dest"><ion-icon name="flag-outline"></ion-icon>{{ p.destination }}</span>
             </div>
           </section>
@@ -233,7 +264,60 @@ function lireFamilleDemandes(): string {
             <app-resultat [r]="resultat()"></app-resultat>
           }
 
-          @if (p.statut === 'en_cours') {
+          @if (p.statut === 'en_cours' && p.mode === 'sachet') {
+            <!-- sortie par sachet : 1 emplacement, 2 carton, 3 sachet -->
+            <div class="k-etapes">
+              <div class="k-etape" [class.faite]="!!emplacement() || !!p.carton" [class.courante]="!emplacement() && !p.carton">
+                <span class="rond">
+                  @if (emplacement() || p.carton) {
+                    <ion-icon name="checkmark"></ion-icon>
+                  } @else {
+                    1
+                  }
+                </span>
+                <span class="txt"><small>{{ emplacement() || p.carton ? 'Emplacement' : 'Allez en' }}</small><b class="mono">{{ p.carton ? (p.carton.emplacement | empl) : emplacement() ? ((emplacement()!.texte | empl) || 'sans emplacement') : ((prochain()?.emplacement | empl) || 'à scanner') }}</b></span>
+                @if (emplacement() && !p.carton) {
+                  <button type="button" class="effacer" (click)="changerEmplacement()" aria-label="Changer d'emplacement"><ion-icon name="close-outline"></ion-icon></button>
+                }
+              </div>
+              <div class="k-etape" [class.faite]="!!p.carton" [class.courante]="!!emplacement() && !p.carton">
+                <span class="rond">
+                  @if (p.carton) {
+                    <ion-icon name="checkmark"></ion-icon>
+                  } @else {
+                    2
+                  }
+                </span>
+                <span class="txt"><small>{{ enComptage() && !p.carton ? 'Comptage du carton' : 'Carton' }}</small><b class="mono">{{ p.carton ? 'n° ' + p.carton.colis + ' · ' + nombre(p.carton.pieces) + ' pièces' : enComptage() ? (p.comptage?.sachets ?? 0) + ' sachet(s)' : 'lot ' + (prochain()?.lot ?? '') }}</b></span>
+                @if (p.carton) {
+                  <button type="button" class="effacer" (click)="changerCarton()" aria-label="Changer de carton"><ion-icon name="close-outline"></ion-icon></button>
+                }
+              </div>
+              <div class="k-etape" [class.courante]="!!p.carton">
+                <span class="rond">3</span>
+                <span class="txt"><small>Sachet</small><b class="mono">{{ (p.sachets_pris ?? 0) + ' / ' + p.quantite }}</b></span>
+              </div>
+            </div>
+            @if (!p.carton && enComptage()) {
+              <!-- « Pas de ticket de carton » : chaque sachet du carton est scanné, puis le ticket du carton est créé -->
+              <section class="comptage k-apparait" aria-live="polite">
+                <h3>Comptage du carton (pas de ticket de carton)</h3>
+                <p>Scannez le ticket de <b>chaque sachet</b> du carton{{ emplacement() ? '' : ' (scannez d\'abord l\'étiquette de l\'emplacement)' }}. Tous comptés : créez le ticket du carton.</p>
+                <div class="chiffres">
+                  <span><b>{{ p.comptage?.sachets ?? 0 }}</b><small>sachet(s)</small></span>
+                  <span><b>{{ nombre(p.comptage?.pieces ?? 0) }}</b><small>pièces</small></span>
+                  <span><b class="mono">{{ p.comptage?.lot ?? '—' }}</b><small>lot</small></span>
+                </div>
+                <ion-button expand="block" class="k-btn-principal" [disabled]="envoi() || !(p.comptage?.sachets)" (click)="creerCarton()">Créer le ticket du carton</ion-button>
+                <button type="button" class="annuler-comptage" [disabled]="envoi()" (click)="confirmerAnnulerComptage()">Annuler le comptage</button>
+              </section>
+            } @else if (!p.carton && emplacement()) {
+              <ion-button expand="block" class="k-btn-clair sans" [disabled]="envoi()" (click)="commencerComptage()">Pas de ticket de carton ?</ion-button>
+            }
+            <p class="aide-sachet">Le carton reste au stock avec ses pièces restantes : son nouveau ticket s'imprime depuis la page « Tickets connecteurs » du web. Un carton vide quitte le stock (jetez-le).
+              Carton sans ticket de l'application : « Pas de ticket de carton ? », scannez tous ses sachets, imprimez son ticket (page Tickets connecteurs du web), collez-le sur le carton et scannez-le.</p>
+            <button type="button" class="annuler-sortie" (click)="confirmerAnnulation()">Annuler la sortie</button>
+          } @else if (p.statut === 'en_cours') {
             <div class="k-etapes">
               <div class="k-etape" [class.faite]="!!emplacement()" [class.courante]="!emplacement()">
                 <span class="rond">
@@ -291,7 +375,13 @@ function lireFamilleDemandes(): string {
                   @if (l.hors_fifo) {
                     <small class="hors-fifo">hors FIFO</small>
                   }
+                  @if (l.carton) {
+                    <small class="carton-sachet" [class.vide]="l.carton.vide">carton n° {{ l.carton.colis }} · {{ l.carton.vide ? 'vide' : nombre(l.carton.pieces) + ' pièces' + (l.carton.entame ? ' (entamé)' : '') }}</small>
+                  }
                 </span>
+                @if (p.mode === 'sachet') {
+                  <span class="qte">{{ l.preleves }}<small class="pieces-ligne">sachet(s)</small></span>
+                } @else {
                 <span class="qte">
                   @if (l.preleves > 0 && !l.valide) {
                     <small class="partiel">{{ l.preleves }}/</small>
@@ -301,6 +391,7 @@ function lireFamilleDemandes(): string {
                     <small class="pieces-ligne">{{ l.pieces_approx ? '≈ ' : '' }}{{ nombre(l.pieces) }} pièces</small>
                   }
                 </span>
+                }
               </li>
             }
           </ol>
@@ -333,6 +424,24 @@ function lireFamilleDemandes(): string {
   `,
   styles: `
     .pieces-ligne { display: block; font-size: 12px; font-weight: 600; color: var(--k-gris); }
+    .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .modes button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 84px; padding: 8px; font: inherit; color: var(--k-nuit); background: var(--k-surface); border: 2px solid var(--k-bord); border-radius: 18px; }
+    .modes button ion-icon { font-size: 24px; color: var(--k-gris); }
+    .modes button b { font-size: 18px; font-weight: 900; }
+    .modes button small { font-size: 12.5px; color: var(--k-gris); }
+    .modes button.actif { color: #fff; background: var(--k-marine); border-color: var(--k-marine); }
+    .modes button.actif ion-icon, .modes button.actif small { color: #fff; }
+    .aide-sachet { margin: 10px 2px 0; font-size: 13.5px; line-height: 1.4; color: var(--k-gris); }
+    .comptage { margin: 0 0 6px; padding: 14px; background: #fff8e6; border: 2px solid #f2c14e; border-radius: 20px; }
+    .comptage h3 { margin: 0 0 6px; font-size: 16px; font-weight: 800; color: var(--k-marine); }
+    .comptage p { margin: 0 0 10px; font-size: 14px; line-height: 1.4; color: var(--k-marine); }
+    .comptage .chiffres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+    .comptage .chiffres span { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 8px 4px; background: var(--k-surface); border-radius: 14px; }
+    .comptage .chiffres b { font-size: 20px; font-weight: 800; color: var(--k-marine); overflow-wrap: anywhere; text-align: center; }
+    .comptage .chiffres small { font-size: 12.5px; color: var(--k-gris); }
+    .annuler-comptage { display: block; width: 100%; min-height: 48px; margin-top: 4px; font: inherit; font-weight: 700; color: var(--k-erreur); background: none; border: 0; }
+    .detail .carton-sachet { align-self: flex-start; margin-top: 3px; padding: 1px 8px; font-weight: 800; color: #1a3b8c; background: #e7f0fc; border-radius: 999px; }
+    .detail .carton-sachet.vide { color: var(--k-gris); background: var(--k-fond); }
     .actions { display: flex; gap: 10px; }
     .suivant { flex: 1; }
     .demandes-prod { margin: 14px 0 16px; }
@@ -543,6 +652,9 @@ export class ExportPage implements OnInit {
   motifRefus = '';
   reference = '';
   quantite = 1;
+  // connecteurs : sortie par carton entier ou par sachet (le magasinier choisit à la préparation)
+  readonly typeReference = signal<string | null>(null);
+  readonly modeSortie = signal<'carton' | 'sachet'>('carton');
   // Saisie au clavier : références en stock proposées pendant la frappe
   readonly suggestions = signal<{ reference: string; type: string; disponible: number }[]>([]);
   readonly rechercheFaite = signal(false);
@@ -567,8 +679,12 @@ export class ExportPage implements OnInit {
     return ici?.niveau_a_prendre ?? null;
   });
   readonly aProduitNonRange = computed(() => !!this.prep()?.lignes.some((l) => !l.valide && l.emplacement === null));
+  // « Pas de ticket de carton » (sortie par sachet) : comptage des sachets du carton, commencé ici ou déjà sur le serveur
+  readonly comptageOuvert = signal(false);
+  readonly enComptage = computed(() => this.comptageOuvert() || (this.prep()?.comptage?.sachets ?? 0) > 0);
   readonly avancement = computed(() => {
     const p = this.prep();
+    if (p?.mode === 'sachet') return p.quantite ? Math.min((p.sachets_pris ?? 0) / p.quantite, 1) : 0;
     return p && p.lignes.length ? (p.lignes.length - p.restants) / p.lignes.length : 0;
   });
 
@@ -605,6 +721,8 @@ export class ExportPage implements OnInit {
   taperReference(texte: string): void {
     this.reference = String(texte ?? '').toUpperCase();
     this.referenceChoisie.set(false);
+    this.typeReference.set(null);
+    this.modeSortie.set('carton');
     this.rechercheFaite.set(false);
     this.erreur.set('');
     clearTimeout(this.attenteRecherche);
@@ -615,7 +733,7 @@ export class ExportPage implements OnInit {
         const l = await this.service.references(q);
         if (this.reference.trim() !== q) return; // le texte a changé entre-temps
         // référence exacte trouvée : elle est choisie
-        if (l.length === 1 && l[0].reference === q) return this.choisirReference(q);
+        if (l.length === 1 && l[0].reference === q) return this.choisirReference(q, l[0].type);
         this.suggestions.set(l);
       } catch {
         this.suggestions.set([]);
@@ -625,11 +743,24 @@ export class ExportPage implements OnInit {
     }, 250);
   }
 
-  choisirReference(ref: string): void {
+  // type : famille de la référence (connecteur : choix Carton / Sachet) ; inconnu (ticket scanné) : demandé au serveur
+  choisirReference(ref: string, type?: string | null): void {
     clearTimeout(this.attenteRecherche);
+    if (ref !== this.reference) this.modeSortie.set('carton');
     this.reference = ref;
     this.referenceChoisie.set(true);
     this.suggestions.set([]);
+    this.typeReference.set(type ?? null);
+    if (type === undefined) void this.chercherType(ref);
+  }
+
+  private async chercherType(ref: string): Promise<void> {
+    try {
+      const l = await this.service.references(ref);
+      if (this.reference === ref) this.typeReference.set(l.find((x) => x.reference === ref)?.type ?? null);
+    } catch {
+      // pas de réseau : la sortie se fera par carton
+    }
   }
 
   // Ticket scanné dans le formulaire : on garde la référence (le lot est choisi par le FIFO)
@@ -657,7 +788,8 @@ export class ExportPage implements OnInit {
     this.envoi.set(true);
     this.erreur.set('');
     try {
-      this.prep.set(await this.service.preparer(this.reference.trim().toUpperCase(), Number(this.quantite), d, this.demandeChoisie()?.id));
+      const mode = this.typeReference() === 'connecteur' ? this.modeSortie() : 'carton';
+      this.prep.set(await this.service.preparer(this.reference.trim().toUpperCase(), Number(this.quantite), d, this.demandeChoisie()?.id, mode));
       this.demandeChoisie.set(null);
       this.resultat.set(null);
       this.emplacement.set(null);
@@ -709,7 +841,10 @@ export class ExportPage implements OnInit {
       // rescanner l'étiquette). Mauvais produit : on reste au même emplacement.
       const suivant = this.prochain();
       const memePlace = r.couleur === 'vert' && !!e.texte && suivant?.emplacement === e.texte;
-      if (r.resultat !== 'mauvais_produit' && !memePlace) this.emplacement.set(null);
+      if (p.mode === 'sachet') {
+        // sortie par sachet : on reste à l'emplacement (carton ouvert, ou autre carton à scanner ici)
+        if (['faux_emplacement', 'emplacement_inconnu', 'preparation_close', 'stock_modifie'].includes(r.resultat)) this.emplacement.set(null);
+      } else if (r.resultat !== 'mauvais_produit' && !memePlace) this.emplacement.set(null);
     } catch (err) {
       this.resultat.set({
         uuid: '', controle: 'export', resultat: 'erreur', couleur: 'rouge', titre: 'Contrôle impossible',
@@ -722,12 +857,147 @@ export class ExportPage implements OnInit {
     }
   }
 
+  // Sortie par sachet : le ticket du sachet pris dans le carton ouvert
+  async lireSachet(l: Lecture): Promise<void> {
+    const p = this.prep();
+    if (!p || this.envoi()) return;
+    this.envoi.set(true);
+    this.retour.lu();
+    const place = this.emplacement()?.texte ?? p.carton?.emplacement ?? null;
+    try {
+      const r = await this.service.sachet(p.id, l.texte, l.manuel);
+      this.resultat.set(r);
+      if (r.preparation) this.prep.set(r.preparation);
+      this.retour.signaler(r.couleur);
+      // carton vide : le carton suivant, au même emplacement ou ailleurs
+      const apres = this.prep();
+      if (apres && !apres.carton) {
+        if (apres.statut === 'en_cours' && place && this.prochain()?.emplacement === place) this.emplacement.set({ texte: place, manuel: false });
+        else this.emplacement.set(null);
+      }
+    } catch (err) {
+      this.resultat.set({
+        uuid: '', controle: 'export', resultat: 'erreur', couleur: 'rouge', titre: 'Contrôle impossible',
+        message: this.messageErreur(err as HttpErrorResponse), produit: null, quantite_ticket: null, quantite_attendue: null,
+        ecart: null, emplacements_prevus: [], emplacement_scanne: null, saisie_manuelle: false, date: new Date().toISOString(),
+      });
+      this.retour.signaler('rouge');
+    } finally {
+      this.envoi.set(false);
+    }
+  }
+
+  // « Pas de ticket de carton » : le carton n'a pas de ticket de l'application ; ses sachets sont comptés un par un
+  commencerComptage(): void {
+    this.resultat.set(null);
+    this.comptageOuvert.set(true);
+  }
+
+  // Comptage : le ticket d'un sachet du carton (à l'emplacement scanné)
+  async compterSachet(l: Lecture): Promise<void> {
+    const p = this.prep();
+    const e = this.emplacement();
+    if (!p || !e?.texte || this.envoi()) return;
+    this.envoi.set(true);
+    this.retour.lu();
+    try {
+      const r = await this.service.compterSachet(p.id, e.texte, l.texte, e.manuel || l.manuel);
+      this.resultat.set(r);
+      if (r.preparation) this.prep.set(r.preparation);
+      this.retour.signaler(r.couleur);
+      if (['faux_emplacement', 'preparation_close'].includes(r.resultat)) this.emplacement.set(null);
+    } catch (err) {
+      this.erreurScan(err as HttpErrorResponse, 'Contrôle impossible');
+    } finally {
+      this.envoi.set(false);
+    }
+  }
+
+  // Tous les sachets comptés : le ticket du carton est créé ; il s'imprime sur le web, puis il est scanné ici
+  async creerCarton(): Promise<void> {
+    const p = this.prep();
+    if (!p || this.envoi()) return;
+    this.envoi.set(true);
+    try {
+      const r = await this.service.creerCarton(p.id);
+      this.resultat.set(r);
+      if (r.preparation) this.prep.set(r.preparation);
+      this.retour.signaler(r.couleur);
+      if (r.resultat === 'carton_compte') this.comptageOuvert.set(false);
+    } catch (err) {
+      this.erreurScan(err as HttpErrorResponse, 'Ticket non créé');
+    } finally {
+      this.envoi.set(false);
+    }
+  }
+
+  async confirmerAnnulerComptage(): Promise<void> {
+    const p = this.prep();
+    if (!p) return;
+    if (!(p.comptage?.sachets)) {
+      this.comptageOuvert.set(false);
+      return;
+    }
+    const alerte = await this.alertes.create({
+      header: 'Annuler le comptage ?',
+      message: `Les ${p.comptage.sachets} sachet(s) comptés sont oubliés (rien n'est créé). Remettez-les dans le carton.`,
+      buttons: [
+        { text: 'Continuer le comptage', role: 'cancel' },
+        { text: 'Annuler le comptage', role: 'destructive', handler: () => this.annulerComptage(p.id) },
+      ],
+    });
+    await alerte.present();
+  }
+
+  private async annulerComptage(id: number): Promise<void> {
+    this.envoi.set(true);
+    try {
+      this.prep.set(await this.service.annulerComptage(id));
+      this.comptageOuvert.set(false);
+      this.resultat.set(null);
+    } catch (err) {
+      this.erreurScan(err as HttpErrorResponse, 'Comptage gardé');
+    } finally {
+      this.envoi.set(false);
+    }
+  }
+
+  private erreurScan(err: HttpErrorResponse, titre: string): void {
+    this.resultat.set({
+      uuid: '', controle: 'export', resultat: 'erreur', couleur: 'rouge', titre,
+      message: this.messageErreur(err), produit: null, quantite_ticket: null, quantite_attendue: null,
+      ecart: null, emplacements_prevus: [], emplacement_scanne: null, saisie_manuelle: false, date: new Date().toISOString(),
+    });
+    this.retour.signaler('rouge');
+  }
+
+  // Sortie par sachet : le carton ouvert n'est pas le bon (aucun sachet pris dedans)
+  async changerCarton(): Promise<void> {
+    const p = this.prep();
+    if (!p || this.envoi()) return;
+    this.envoi.set(true);
+    try {
+      this.prep.set(await this.service.changerCarton(p.id));
+      this.resultat.set(null);
+    } catch (e) {
+      this.resultat.set({
+        uuid: '', controle: 'export', resultat: 'erreur', couleur: 'orange', titre: 'Carton gardé',
+        message: this.messageErreur(e as HttpErrorResponse), produit: null, quantite_ticket: null, quantite_attendue: null,
+        ecart: null, emplacements_prevus: [], emplacement_scanne: null, saisie_manuelle: false, date: new Date().toISOString(),
+      });
+    } finally {
+      this.envoi.set(false);
+    }
+  }
+
   async confirmerAnnulation(): Promise<void> {
     const p = this.prep();
     if (!p) return;
     const alerte = await this.alertes.create({
       header: 'Annuler la sortie ?',
-      message: 'Rien ne sortira du stock. Remettez en place les produits déjà pris.',
+      message: this.prep()?.mode === 'sachet'
+        ? 'Rien ne sortira du stock. Remettez les sachets déjà pris dans leur carton.'
+        : 'Rien ne sortira du stock. Remettez en place les produits déjà pris.',
       buttons: [
         { text: 'Continuer la sortie', role: 'cancel' },
         { text: 'Annuler la sortie', role: 'destructive', handler: () => this.annuler(p.id) },
@@ -741,6 +1011,7 @@ export class ExportPage implements OnInit {
       this.prep.set(await this.service.annuler(id));
       this.resultat.set(null);
       this.emplacement.set(null);
+      this.comptageOuvert.set(false);
     } catch (e) {
       this.erreur.set(this.messageErreur(e as HttpErrorResponse));
     }
@@ -755,12 +1026,15 @@ export class ExportPage implements OnInit {
   nouvelle(): void {
     this.prep.set(null);
     this.resultat.set(null);
+    this.comptageOuvert.set(false);
     this.emplacement.set(null);
     this.erreur.set('');
     this.reference = '';
     this.suggestions.set([]);
     this.referenceChoisie.set(false);
     this.quantite = 1;
+    this.typeReference.set(null);
+    this.modeSortie.set('carton');
     this.destination.set(null);
     this.demandeChoisie.set(null);
     this.refus.set(null);
@@ -790,14 +1064,47 @@ export class ExportPage implements OnInit {
 
   // « Préparer » : la sortie de la quantité demandée est lancée tout de suite (FIFO) ; si le stock ne suffit pas (ou
   // ancienne demande sans quantité), le formulaire est pré-rempli et le magasinier choisit la quantité
-  servir(d: DemandeMateriel): void {
+  // Connecteur : le magasinier choisit d'abord Carton ou Sachet (la quantité compte dans l'unité choisie)
+  async servir(d: DemandeMateriel): Promise<void> {
     this.refus.set(null);
-    this.choisirReference(d.reference);
+    let mode: 'carton' | 'sachet' = 'carton';
+    if (d.famille === 'connecteur') {
+      const choix = await this.demanderMode(d);
+      if (!choix) return;
+      mode = choix;
+    }
+    this.choisirReference(d.reference, d.famille ?? null);
+    this.modeSortie.set(mode);
     this.destination.set(d.destination as Destination);
     this.demandeChoisie.set(d);
     const disponible = d.disponible ?? 0;
+    if (mode === 'sachet') {
+      // des sachets : il suffit d'un carton au stock pour commencer
+      this.quantite = Math.max(1, d.quantite ?? 1);
+      if (d.quantite && disponible) void this.preparer();
+      return;
+    }
     this.quantite = Math.max(1, Math.min(d.quantite ?? 1, disponible || 1));
     if (d.quantite && d.quantite <= disponible) void this.preparer();
+  }
+
+  private demanderMode(d: DemandeMateriel): Promise<'carton' | 'sachet' | null> {
+    return new Promise((resolve) => {
+      let choix: 'carton' | 'sachet' | null = null;
+      void this.alertes.create({
+        header: `${d.reference} : carton ou sachet ?`,
+        message: `Quantité demandée : ${d.quantite ?? '—'}. Carton : les cartons entiers sortent. Sachet : vous scannez le ticket du carton, puis celui de chaque sachet pris ; le carton reste au stock et son ticket est refait.`,
+        buttons: [
+          { text: 'Retour', role: 'cancel' },
+          { text: 'Carton', handler: () => { choix = 'carton'; } },
+          { text: 'Sachet', handler: () => { choix = 'sachet'; } },
+        ],
+      }).then(async (a) => {
+        await a.present();
+        await a.onDidDismiss();
+        resolve(choix);
+      });
+    });
   }
 
   oublierDemande(): void {

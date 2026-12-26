@@ -7,6 +7,7 @@
     "base": "node backend/scripts/creer-base.js",
     "base:restaurer": "node backend/scripts/restaurer-base.js",
     "base:exporter": "node backend/scripts/exporter-base.js",
+    "base:migrer": "node backend/scripts/migrer-base.js",
     "dev": "concurrently -n API,ANGULAR -c blue,red \"npm run dev --prefix backend\" \"npm start --prefix frontend\"",
     "tout": "concurrently -n API,WEB,MOBILE -c blue,red,green \"npm run dev --prefix backend\" \"npm start --prefix frontend\" \"npm start --prefix mobile\"",
     "backend": "npm run dev --prefix backend",

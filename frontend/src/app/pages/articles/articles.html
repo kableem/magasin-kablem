@@ -81,7 +81,7 @@
         </button>
         @for (t of comptesTypeCosse(); track t.valeur) {
           <button type="button" class="type-cosse" [attr.data-cosse]="t.valeur" [class.actif]="typeCosse() === t.valeur" [class.vide]="q() && !t.trouves" (click)="choisirTypeCosse(t.valeur)">
-            <span>{{ t.pluriel }} <small>{{ t.valeur === 'axiale' ? '3 par emplacement' : '10 par emplacement' }}</small></span><b>{{ q() ? t.trouves : t.total }}</b>
+            <span>{{ t.pluriel }} <small>{{ t.valeur === 'axiale' ? '3 à 12 par emplacement' : '10 par emplacement' }}</small></span><b>{{ q() ? t.trouves : t.total }}</b>
           </button>
         }
         <p class="aide-taille">À l'import, chaque cosse prend le type de sa référence. Cliquez sur Axiale · Plat d'une référence pour le changer.</p>
@@ -156,7 +156,7 @@
                       [disabled]="!!tailleEnCours()"
                       (click)="changerTypeCosse(a, x.valeur)"
                       [title]="a.type_cosse === x.valeur ? 'Cosse ' + x.libelle.toLowerCase() : 'Passer en cosse ' + x.libelle.toLowerCase()"
-                    >{{ x.libelle }}<small>{{ x.valeur === 'axiale' ? 3 : 10 }}</small></button>
+                    >{{ x.libelle }}<small>{{ x.valeur === 'axiale' ? '3-12' : 10 }}</small></button>
                   }
                 </span>
               }
@@ -268,7 +268,7 @@
               <button type="button" role="radio" [attr.aria-checked]="form.type_cosse === t.valeur" [class.actif]="form.type_cosse === t.valeur" [attr.data-cosse]="t.valeur" (click)="form.type_cosse = t.valeur">
                 <svg class="coche" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>
                 <strong>{{ t.libelle }}</strong>
-                <small>{{ t.valeur === 'axiale' ? '3' : '10' }} par emplacement</small>
+                <small>{{ t.valeur === 'axiale' ? '12 seules, 6 ou 3 avec des plates' : '10 par emplacement' }}</small>
               </button>
             }
           </div>

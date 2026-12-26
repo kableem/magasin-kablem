@@ -15,7 +15,7 @@
 // fixés dans le magasin, l'application ne propose aucun emplacement pour les familles cochées : le magasinier scanne
 // l'emplacement de son choix et le produit y est rangé (places bloquées, bloc H et niveaux d'une autre famille acceptés).
 // Bobines : zones standard gardées (décision du 2026-12-11) : bobines des imports au niveau 0 des blocs A à D, bobines
-// WIP P1 au niveau 0 des blocs E à G ; seule la place dans la zone est au choix. Les règles de capacité restent (6 / 2 / 1 bobines par palette, 10 cosses plates, 3 axiales,
+// WIP P1 au niveau 0 des blocs E à G ; seule la place dans la zone est au choix. Les règles de capacité restent (6 / 2 / 1 bobines par palette, 10 cosses plates, axiales 12 seules / 6 avec 1 à 5 plates / 3 avec 6 à 10 plates,
 // une palette de cartons seule…). Concerne le rangement après réception, le retour WIP P1, « Ranger le magasin »
 // et l'inventaire ; la sortie (export) ne change pas. Décochée : les produits hors de leur zone sont signalés.
 //

@@ -23,7 +23,7 @@
   <button type="button" role="tab" [class.actif]="vue() === 'sorties'" [attr.aria-selected]="vue() === 'sorties'" (click)="vue.set('sorties')">
     <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z" /></svg>
     Détail des sorties
-    <span class="nb">{{ filtres().length }}</span>
+    <span class="nb">{{ total() }}</span>
   </button>
   <!-- Fichier des sorties de bobines (comme le fichier Excel du magasin), extrait en Excel -->
   <button type="button" role="tab" [class.actif]="vue() === 'fichier'" [attr.aria-selected]="vue() === 'fichier'" (click)="vue.set('fichier')">
@@ -35,6 +35,7 @@
     <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" /></svg>
     Situation d'une référence
   </button>
+  <!-- Tickets des cartons de connecteurs (sachets) : page « Tickets connecteurs » du menu de gauche -->
 </nav>
 
 @if (vue() === 'fichier') {
@@ -54,20 +55,23 @@
 <!-- Filtres -->
 <section class="carte barre">
   <span class="resultat">
-    {{ filtres().length }} sortie(s) · <strong>{{ nombre(totalSorti()) }}</strong> produit(s) sorti(s)
+    {{ nombre(total()) }} sortie(s) · <strong>{{ nombre(totalSorti()) }}</strong> produit(s) sorti(s)
+    @if (totalSachets()) {
+      · <strong>{{ nombre(totalSachets()) }}</strong> sachet(s) de connecteurs
+    }
   </span>
   <div class="filtres">
     <label>
       Référence
-      <input placeholder="ex. F0411" [ngModel]="filtreReference()" (ngModelChange)="filtreReference.set($event)" autocomplete="off" />
+      <input placeholder="ex. F0411" [ngModel]="filtreReference()" (ngModelChange)="filtreReference.set($event); filtrer()" autocomplete="off" />
     </label>
     <label>
       Lot
-      <input placeholder="ex. 202613252" inputmode="numeric" [ngModel]="filtreLot()" (ngModelChange)="filtreLot.set($event)" autocomplete="off" />
+      <input placeholder="ex. 202613252" inputmode="numeric" [ngModel]="filtreLot()" (ngModelChange)="filtreLot.set($event); filtrer()" autocomplete="off" />
     </label>
     <label>
       Type de produit
-      <select [ngModel]="filtreType()" (ngModelChange)="filtreType.set($event)">
+      <select [ngModel]="filtreType()" (ngModelChange)="filtreType.set($event); filtrer()">
         <option value="">Tous les types</option>
         @for (t of types; track t.valeur) {
           <option [value]="t.valeur">{{ t.libelle }}</option>
@@ -76,11 +80,11 @@
     </label>
     <label>
       Sortie du
-      <input type="date" [max]="dateAu() || null" [ngModel]="dateDu()" (ngModelChange)="dateDu.set($event ?? '')" />
+      <input type="date" [max]="dateAu() || null" [ngModel]="dateDu()" (ngModelChange)="dateDu.set($event ?? ''); filtrer()" />
     </label>
     <label>
       au
-      <input type="date" [min]="dateDu() || null" [ngModel]="dateAu()" (ngModelChange)="dateAu.set($event ?? '')" />
+      <input type="date" [min]="dateDu() || null" [ngModel]="dateAu()" (ngModelChange)="dateAu.set($event ?? ''); filtrer()" />
     </label>
     <button type="button" class="btn btn-secondaire effacer" [disabled]="!nbFiltresActifs()" (click)="effacerFiltres()">
       <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
@@ -93,6 +97,7 @@
   @if (erreur()) {
     <p class="erreur">{{ erreur() }}</p>
   }
+  <app-pagination [page]="page()" [taille]="taille" [total]="total()" (aller)="charger($event)" />
   <div class="table-defilante">
     <table>
       <thead>
@@ -111,12 +116,12 @@
         </tr>
       </thead>
       <tbody>
-        @for (e of filtres(); track e.id) {
+        @for (e of exports(); track e.id) {
           <tr>
             <td class="date">{{ e.date_export | date: 'dd/MM/yyyy HH:mm' }}</td>
             <td class="code ref">{{ e.reference }}</td>
             <td><span class="badge-type" [attr.data-type]="e.type">{{ libelle(e) }}</span></td>
-            <td class="droite"><strong>{{ nombre(e.quantite) }}</strong></td>
+            <td class="droite"><strong>{{ nombre(e.quantite) }}</strong>@if (e.unite === 'sachet') { <small class="unite" title="Connecteurs servis par sachet : le carton reste au stock entamé">sachet(s)</small> }</td>
             <td class="droite">
               @if (e.niveau_wip) {
                 <span title="Bobine WIP P1 : niveau restant">Niveau {{ e.niveau_wip }}</span>
@@ -170,7 +175,7 @@
             <td [attr.colspan]="estAdministrateur() ? 9 : 8" class="vide">
               @if (chargement()) {
                 Chargement…
-              } @else if (exports().length) {
+              } @else if (nbFiltresActifs()) {
                 Aucune sortie ne correspond aux filtres
               } @else {
                 Aucune sortie pour l'instant. Les sorties se font sur l'application mobile (Export).
@@ -181,5 +186,6 @@
       </tbody>
     </table>
   </div>
+  <app-pagination [page]="page()" [taille]="taille" [total]="total()" (aller)="charger($event)" />
 </section>
 }

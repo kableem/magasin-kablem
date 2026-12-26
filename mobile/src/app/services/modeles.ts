@@ -179,6 +179,19 @@ export interface LignePreparation {
   wip?: boolean; // bobine WIP P1 (niveau 0 des blocs E à G) : sortie avant le FIFO
   niveau_wip?: string | null; // niveau de la bobine WIP P1 (« 2 », ou « 1 et 3 »), noté à son retour
   niveau_a_prendre?: string | null; // sortie WIP : niveau de la bobine à prendre, la plus entamée (« 1 », ou « 1 et 2 »)
+  carton?: CartonSachet | null; // sortie par sachet : le carton pris pour ce prélèvement (null : pas encore scanné)
+}
+
+// Sortie par sachet (connecteurs, migration 062) : un carton ouvert pour en prendre des sachets
+export interface CartonSachet {
+  colis: number;
+  lot: string;
+  pieces: number; // pièces restantes (quantité de son nouveau ticket)
+  pieces_initiales: number;
+  emplacement: string | null;
+  entame: boolean; // des sachets en sont déjà sortis
+  vide: boolean;
+  ticket_a_imprimer?: boolean; // son nouveau ticket (import, sachets comptés) n'est pas encore imprimé sur le web
 }
 
 export interface PreparationExport {
@@ -196,6 +209,12 @@ export interface PreparationExport {
   lignes: LignePreparation[];
   restants: number;
   rejoue?: boolean;
+  mode?: 'carton' | 'sachet'; // connecteurs : sortie par carton entier (comme avant) ou par sachet
+  carton?: CartonSachet | null; // sortie par sachet : le carton ouvert (le sachet est attendu)
+  sachets_pris?: number;
+  pieces_sorties?: number;
+  // « Pas de ticket de carton » (migration 065) : sachets du carton déjà comptés, son ticket pas encore créé
+  comptage?: { sachets: number; pieces: number; lot: string | null } | null;
 }
 
 // GET /api/mobile/mes-controles

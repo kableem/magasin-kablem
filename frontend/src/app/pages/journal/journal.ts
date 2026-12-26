@@ -2,6 +2,7 @@ import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { EmplPipe } from '../emplacements/empl.pipe';
+import { Pagination } from '../pagination/pagination';
 import { nomEmplacement } from '../emplacements/plan-magasin';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FiltresJournal, LigneJournal, RESULTATS_ALERTE, ReceptionService, ResumeJournal } from '../../services/reception';
@@ -13,7 +14,7 @@ import { enregistrerFichier } from '../../services/telechargement';
 @Component({
   selector: 'app-journal',
   standalone: true,
-  imports: [FormsModule, DatePipe, EmplPipe],
+  imports: [FormsModule, DatePipe, EmplPipe, Pagination],
   templateUrl: './journal.html',
   styleUrl: './journal.css',
 })
@@ -28,6 +29,10 @@ export class Journal implements OnInit, OnDestroy {
   readonly chargement = signal(true);
   readonly erreur = signal('');
   readonly telechargement = signal<'pdf' | 'excel' | null>(null);
+  // Pagination : 200 contrôles par page, tout l'historique reste consultable
+  readonly taille = 200;
+  readonly page = signal(1);
+  readonly total = signal(0);
 
   // Filtres (7 derniers jours par défaut)
   du = jour(-6);
@@ -65,12 +70,15 @@ export class Journal implements OnInit, OnDestroy {
     };
   }
 
-  charger(discret = false): void {
+  // discret = rafraîchissement automatique : la page affichée est gardée ; sinon (filtres changés) retour à la page 1
+  charger(discret = false, page = discret ? this.page() : 1): void {
     if (!discret) this.chargement.set(true);
     const f = this.filtres();
-    this.service.getJournal(f).subscribe({
-      next: (l) => {
-        this.lignes.set(l);
+    this.service.getJournalPage(f, page, this.taille).subscribe({
+      next: (r) => {
+        this.lignes.set(r.lignes);
+        this.page.set(r.page);
+        this.total.set(r.total);
         this.chargement.set(false);
         this.erreur.set('');
       },
@@ -80,6 +88,10 @@ export class Journal implements OnInit, OnDestroy {
       },
     });
     this.service.getResumeJournal(f).subscribe({ next: (r) => this.resume.set(r), error: () => {} });
+  }
+
+  allerPage(page: number): void {
+    this.charger(false, page);
   }
 
   basculerTout(valeur: boolean): void {

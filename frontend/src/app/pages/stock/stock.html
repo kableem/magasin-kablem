@@ -24,7 +24,7 @@
       </button>
     }
     @if (peutImporterStock()) {
-      <button type="button" class="btn btn-secondaire btn-vider" [disabled]="!totalProduits()" (click)="viderOuvert.set(true); texteVider = ''" title="Retirer tout le stock de l'application (avant d'importer le fichier catégorie par catégorie)">
+      <button type="button" class="btn btn-secondaire btn-vider" (click)="viderOuvert.set(true); texteVider = ''" title="Retirer tout le stock de l'application et effacer l'historique de la gestion de stock (avant de rentrer le stock à nouveau)">
         <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg>
         Vider tout le stock
       </button>
@@ -255,7 +255,11 @@
           @if (l.type === 'connecteur') {
             {{ l.quantite }} carton(s) · une seule référence et un seul lot par emplacement ·
           } @else {
-            {{ capacite(l) }} par palette ·
+            @if (l.type === 'cosse' && l.type_cosse === 'axiale') {
+              12 axiales seules par palette (6 avec 1 à 5 plates, 3 avec 6 à 10) ·
+            } @else {
+              {{ capacite(l) }} par palette ·
+            }
           }
           {{ emplacementsLibres().length }} emplacement(s) disponible(s)
         </small>
@@ -581,15 +585,20 @@
           <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
         </button>
       </div>
-      <p>Les <b>{{ nombre(totalProduits()) }} produit(s)</b> en stock seront retirés de tous les emplacements (mouvement « inventaire » dans l'historique).
-        Les sorties en préparation sur le mobile sont arrêtées. Faites une sauvegarde avant (<code>npm run base:exporter</code>).</p>
-      <p>Ensuite, importez le fichier Excel catégorie par catégorie.</p>
+      @if (totalProduits()) {
+        <p>Les <b>{{ nombre(totalProduits()) }} produit(s)</b> en stock seront retirés de tous les emplacements (mouvement « inventaire » dans l'historique).
+          Les sorties en préparation sur le mobile sont arrêtées. Faites une sauvegarde avant (<code>npm run base:exporter</code>).</p>
+      } @else {
+        <p>Le stock est déjà vide.</p>
+      }
+      <p>L'historique de la <b>gestion de stock</b> (étiquettes déjà scannées) est effacé : en rentrant le stock à nouveau, le téléphone ne dira plus « étiquette déjà scannée ». Les descentes de cartons en cours sont fermées.</p>
+      <p>Ensuite, rentrez le stock avec la gestion de stock du mobile, ou importez le fichier Excel catégorie par catégorie.</p>
       <label>Tapez <b>VIDER</b> pour confirmer
         <input name="vider" [(ngModel)]="texteVider" placeholder="VIDER" autocomplete="off" />
       </label>
       <div class="actions">
         <button type="button" class="btn btn-secondaire" (click)="viderOuvert.set(false)">Annuler</button>
-        <button type="submit" class="btn btn-danger" [disabled]="vidage() || texteVider.trim().toUpperCase() !== 'VIDER'">{{ vidage() ? 'Vidage…' : 'Vider le stock' }}</button>
+        <button type="submit" class="btn btn-danger" [disabled]="vidage() || texteVider.trim().toUpperCase() !== 'VIDER'">{{ vidage() ? 'Vidage…' : totalProduits() ? 'Vider le stock' : 'Effacer l\'historique' }}</button>
       </div>
     </form>
   </div>

@@ -136,7 +136,7 @@ const FAMILLES: { cle: Famille; nom: string; note: string }[] = [
           <ul>
             <li>À utiliser tant que l'emplacement de chaque produit n'est pas fixé dans le magasin.</li>
             <li>Places bloquées et niveaux d'une autre famille acceptés. <b>Bobines</b> : la zone standard reste (niveau 0 des blocs A à D ; retours WIP P1 au niveau 0 des blocs E, F, G).</li>
-            <li>La <b>capacité reste contrôlée</b> : 6 petites, 2 moyennes ou 1 grande bobine par palette, 10 cosses plates, 3 axiales, une palette seule sur un emplacement vide.</li>
+            <li>La <b>capacité reste contrôlée</b> : 6 petites, 2 moyennes ou 1 grande bobine par palette, 10 cosses plates, 12 axiales seules (6 avec 1 à 5 plates, 3 avec 6 à 10 plates), une palette seule sur un emplacement vide.</li>
             <li>Concerne le rangement après réception, le retour WIP P1, « Ranger le magasin » et l'inventaire. La sortie ne change pas.</li>
             <li>Une fois décochée, les produits hors de leur zone apparaissent en rouge « à déplacer » sur le plan 2D et la vue 3D.</li>
           </ul>

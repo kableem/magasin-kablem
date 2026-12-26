@@ -95,123 +95,199 @@ async function importEnAttente(id, res) {
   return imp;
 }
 
+// Imports (les plus récents d'abord) avec leurs produits : tous, ou seulement ceux de la liste ids (une page de la page
+// Import : seules leurs lignes, leurs scans, leurs cartons et leurs palettes sont lus, et non tout l'historique)
+async function listeImports(ids = null) {
+  if (ids && !ids.length) return [];
+  const seulement = (sql) => (ids ? sql : ''); // condition ajoutée pour une page
+  const params = ids ? [ids] : [];
+  const [imports] = await db.query(
+    `SELECT i.id, i.statut, i.mode, i.emballage, i.reception, i.reception_ecarts, i.ajout_force, i.motif_force, i.source_id, i.numero_livraison,
+            DATE_FORMAT(i.reception_debut, '%Y-%m-%dT%H:%i:%s') AS reception_debut,
+            DATE_FORMAT(i.reception_fin, '%Y-%m-%dT%H:%i:%s') AS reception_fin,
+            rp.matricule AS reception_par,
+            DATE_FORMAT(i.date_envoi, '%Y-%m-%dT%H:%i:%s') AS date_envoi,
+            DATE_FORMAT(i.date_creation, '%Y-%m-%dT%H:%i:%s') AS date_creation,
+            DATE_FORMAT(i.date_ajout_stock, '%Y-%m-%dT%H:%i:%s') AS date_ajout_stock,
+            c.matricule AS cree_par,
+            a.matricule AS ajoute_par
+     FROM imports i
+     LEFT JOIN utilisateurs c ON c.id = i.cree_par
+     LEFT JOIN utilisateurs a ON a.id = i.ajoute_par
+     LEFT JOIN utilisateurs rp ON rp.id = i.reception_par
+     ${seulement('WHERE i.id IN (?)')}
+     ORDER BY i.date_creation DESC, i.id DESC`,
+    params
+  );
+  const [lignes] = await db.query(
+    `SELECT r.id, r.import_id, r.type, r.taille_bobine, r.type_cosse, r.reference, r.lot, r.quantite,
+            r.longueur, r.largeur, r.hauteur, r.poids, r.commentaire,
+            rc.quantite AS rc_quantite, rc.motif AS rc_motif, rc.commentaire AS rc_commentaire,
+            DATE_FORMAT(rc.date_creation, '%Y-%m-%dT%H:%i:%s') AS rc_date,
+            u.matricule AS rc_par
+     FROM receptions r
+     LEFT JOIN reclamations rc ON rc.reception_id = r.id
+     LEFT JOIN utilisateurs u ON u.id = rc.utilisateur_id
+     ${seulement('WHERE r.import_id IN (?)')}
+     ORDER BY r.id`,
+    params
+  );
+
+  // Ordre d'arrivée : seul l'import en attente le plus ancien peut être ajouté au stock
+  const [enAttente] = await db.query(
+    `SELECT i.id, i.numero_livraison, DATE_FORMAT(${ARRIVEE}, '%Y-%m-%dT%H:%i:%s') AS arrivee
+     FROM imports i WHERE i.statut = 'en_attente' ORDER BY ${ARRIVEE}, i.id`
+  );
+  const rang = new Map(enAttente.map((e, k) => [e.id, k + 1]));
+  const parImport = new Map(
+    imports.map((i) => [
+      i.id,
+      {
+        ...i,
+        produits: [],
+        ordre_attente: rang.get(i.id) ?? null, // 1 = le prochain à ajouter au stock
+        bloque_par: null, // plusieurs imports en même temps : aucun import n'en bloque un autre (2026-12-01)
+      },
+    ])
+  );
+  // Emplacement imposé de chaque colis (lignes dont la réception est validée)
+  const [affectations] = await db.query(
+`SELECT a.id, a.reception_id, a.colis, a.emplacement, a.range_le IS NOT NULL AS est_range, p.numero AS palette
+     FROM affectations_colis a LEFT JOIN palettes_reception p ON p.id = a.palette_id
+     ${seulement('WHERE a.reception_id IN (SELECT id FROM receptions WHERE import_id IN (?))')}
+     ORDER BY a.colis, a.id`,
+    params
+  );
+  const parLigne = new Map();
+  for (const a of affectations) {
+    const vue = { id: a.id, colis: a.colis, emplacement: a.emplacement, range: !!a.est_range, palette: a.palette };
+    const liste = parLigne.get(a.reception_id);
+    if (liste) liste.push(vue);
+    else parLigne.set(a.reception_id, [vue]);
+  }
+  // Réception mobile : colis reçus / attendus, écarts, rangement
+  const av = await RI.avancement(db, imports.map((i) => i.id));
+  for (const l of lignes) {
+    const suivi = av.get(l.import_id)?.lignes.get(l.id);
+    parImport.get(l.import_id)?.produits.push({
+      ...avecReclamation(avecMesures(l)),
+      recus: suivi?.recus ?? 0, en_trop: suivi?.en_trop ?? 0, ranges: suivi?.ranges ?? 0,
+      colis_recus: suivi?.colis_recus ?? [], colis_en_trop: suivi?.colis_en_trop ?? [], colis_ranges: suivi?.colis_ranges ?? [],
+      affectations: parLigne.get(l.id) ?? [],
+    });
+  }
+  // Palettes de cosses (cartons et cosses séparées), cartons, et produits hors import en attente du catalogue Articles
+  const [cartons] = await db.query(`${C.SELECT_CARTON} ${seulement('WHERE c.import_id IN (?)')} ORDER BY c.import_id, c.contenu, c.numero`, params); // cartons de cosses, puis de sachets (numérotés à part)
+  for (const c of cartons) {
+    const i = parImport.get(c.import_id);
+    if (i) i.cartons = [...(i.cartons ?? []), await C.vueCarton(db, c)];
+  }
+  const [palettesCosses] = await db.query(`${P.SELECT_PALETTE} ${seulement('WHERE p.import_id IN (?)')} ORDER BY p.import_id, FIELD(COALESCE(p.famille, 'cosse'), 'cosse', 'connecteur', 'bobine'), p.numero`, params); // par famille (numérotées à part)
+  for (const p of palettesCosses) {
+    const i = parImport.get(p.import_id);
+    if (i) i.palettes_cosses = [...(i.palettes_cosses ?? []), await P.vuePalette(db, p)];
+  }
+  const [horsImport] = await db.query(
+    `SELECT import_id, reference, COUNT(*) AS n FROM controles_mobile
+     WHERE controle = 'reception' AND resultat = 'inconnu' AND reference IS NOT NULL AND reception_id IS NULL AND import_id IS NOT NULL
+     ${seulement('AND import_id IN (?)')}
+     GROUP BY import_id, reference`,
+    params
+  );
+  for (const h of horsImport) {
+    const i = parImport.get(h.import_id);
+    if (i?.reception === 'terminee') i.hors_import_en_attente = [...(i.hors_import_en_attente ?? []), { reference: h.reference, colis: Number(h.n) }];
+  }
+  // Sorties urgentes : colis sortis vers la production pendant la réception (ou posés, en attente de sortie)
+  const [urgences] = await db.query(
+    `SELECT u.id, u.import_id, u.reception_id, u.colis, u.reference, u.lot, u.destination, u.statut, u.emplacement, u.stock_existant, u.export_id,
+            m.matricule AS par, a.matricule AS autorise_par,
+            DATE_FORMAT(u.date_demande, '%Y-%m-%dT%H:%i:%s') AS date_demande,
+            DATE_FORMAT(u.date_sortie, '%Y-%m-%dT%H:%i:%s') AS date_sortie
+     FROM sorties_urgentes u
+     LEFT JOIN utilisateurs m ON m.id = u.utilisateur_id
+     LEFT JOIN utilisateurs a ON a.id = u.autorise_par
+     WHERE (u.statut <> 'annulee' OR u.date_posee IS NOT NULL) ${seulement('AND u.import_id IN (?)')}
+     ORDER BY u.date_demande, u.id`,
+    params
+  );
+  for (const u of urgences) {
+    const i = parImport.get(u.import_id);
+    if (i) i.urgences = [...(i.urgences ?? []), u];
+  }
+  for (const i of parImport.values()) {
+    i.cartons = i.cartons ?? [];
+    i.palettes_cosses = i.palettes_cosses ?? [];
+    i.hors_import_en_attente = i.hors_import_en_attente ?? [];
+    i.urgences = i.urgences ?? [];
+    const a = av.get(i.id);
+    i.ajout_force = !!i.ajout_force;
+    i.etape = RI.etape(i, a);
+    i.avancement = a && { attendus: a.attendus, recus: a.recus, manquants: a.manquants, en_trop: a.en_trop, hors_import: a.hors_import, ranges: a.ranges, colis_recus: a.colis_recus, anomalies: RI.anomaliesAffichees(i, a) };
+    // Import résumé : références annoncées (total de pièces) et ce qui en est reçu
+    i.pieces = a?.pieces ?? null;
+  }
+  return [...parImport.values()];
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+// Filtres de la page Import, les mêmes qu'avant sur la page : statut, période (date de l'import), et un produit de
+// l'import qui correspond à tous les filtres produit (référence et lot = partie du texte, majuscules et minuscules
+// confondues ; type) ; import résumé : une référence annoncée qui correspond (référence, type), sans filtre lot
+function filtresImports(q) {
+  const conditions = [];
+  const valeurs = [];
+  if (q.statut) {
+    conditions.push('i.statut = ?');
+    valeurs.push(String(q.statut));
+  }
+  if (DATE.test(q.du ?? '')) {
+    conditions.push('i.date_creation >= ?');
+    valeurs.push(q.du);
+  }
+  if (DATE.test(q.au ?? '')) {
+    conditions.push('i.date_creation < DATE_ADD(?, INTERVAL 1 DAY)');
+    valeurs.push(q.au);
+  }
+  const reference = String(q.reference ?? '').trim().toLowerCase();
+  const lot = String(q.lot ?? '').trim().toLowerCase();
+  const type = q.type ? String(q.type) : '';
+  if (reference || lot || type) {
+    const produit = [];
+    if (reference) produit.push(['LOCATE(?, LOWER(r.reference COLLATE utf8mb4_bin)) > 0', reference]);
+    if (lot) produit.push(['LOCATE(?, LOWER(r.lot COLLATE utf8mb4_bin)) > 0', lot]);
+    if (type) produit.push(['r.type = ?', type]);
+    let sql = `EXISTS (SELECT 1 FROM receptions r WHERE r.import_id = i.id AND ${produit.map(([c]) => c).join(' AND ')})`;
+    const v = produit.map(([, x]) => x);
+    if (!lot) {
+      const annonce = [];
+      if (reference) annonce.push(['LOCATE(?, LOWER(x.reference COLLATE utf8mb4_bin)) > 0', reference]);
+      if (type) annonce.push(['x.type = ?', type]);
+      sql = `(${sql} OR (i.mode = 'resume' AND EXISTS (SELECT 1 FROM imports_attendus x WHERE x.import_id = i.id AND ${annonce.map(([c]) => c).join(' AND ')})))`;
+      v.push(...annonce.map(([, x]) => x));
+    }
+    conditions.push(sql);
+    valeurs.push(...v);
+  }
+  return { ou: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', valeurs };
+}
+
 // GET /api/imports : tous les imports (les plus récents d'abord) avec leurs produits
+// GET /api/imports?page=1&taille=20&statut=&du=&au=&reference=&lot=&type= : une page des imports filtrés :
+//     { lignes, total, page, taille, compteurs: { tous, en_attente, ajoute } } (compteurs : tous les imports)
 router.get('/', async (req, res, next) => {
   try {
-    const [imports] = await db.query(
-      `SELECT i.id, i.statut, i.mode, i.emballage, i.reception, i.reception_ecarts, i.ajout_force, i.motif_force, i.source_id, i.numero_livraison,
-              DATE_FORMAT(i.reception_debut, '%Y-%m-%dT%H:%i:%s') AS reception_debut,
-              DATE_FORMAT(i.reception_fin, '%Y-%m-%dT%H:%i:%s') AS reception_fin,
-              rp.matricule AS reception_par,
-              DATE_FORMAT(i.date_envoi, '%Y-%m-%dT%H:%i:%s') AS date_envoi,
-              DATE_FORMAT(i.date_creation, '%Y-%m-%dT%H:%i:%s') AS date_creation,
-              DATE_FORMAT(i.date_ajout_stock, '%Y-%m-%dT%H:%i:%s') AS date_ajout_stock,
-              c.matricule AS cree_par,
-              a.matricule AS ajoute_par
-       FROM imports i
-       LEFT JOIN utilisateurs c ON c.id = i.cree_par
-       LEFT JOIN utilisateurs a ON a.id = i.ajoute_par
-       LEFT JOIN utilisateurs rp ON rp.id = i.reception_par
-       ORDER BY i.date_creation DESC, i.id DESC`
-    );
-    const [lignes] = await db.query(
-      `SELECT r.id, r.import_id, r.type, r.taille_bobine, r.type_cosse, r.reference, r.lot, r.quantite,
-              r.longueur, r.largeur, r.hauteur, r.poids, r.commentaire,
-              rc.quantite AS rc_quantite, rc.motif AS rc_motif, rc.commentaire AS rc_commentaire,
-              DATE_FORMAT(rc.date_creation, '%Y-%m-%dT%H:%i:%s') AS rc_date,
-              u.matricule AS rc_par
-       FROM receptions r
-       LEFT JOIN reclamations rc ON rc.reception_id = r.id
-       LEFT JOIN utilisateurs u ON u.id = rc.utilisateur_id
-       ORDER BY r.id`
-    );
-
-    // Ordre d'arrivée : seul l'import en attente le plus ancien peut être ajouté au stock
-    const [enAttente] = await db.query(
-      `SELECT i.id, i.numero_livraison, DATE_FORMAT(${ARRIVEE}, '%Y-%m-%dT%H:%i:%s') AS arrivee
-       FROM imports i WHERE i.statut = 'en_attente' ORDER BY ${ARRIVEE}, i.id`
-    );
-    const rang = new Map(enAttente.map((e, k) => [e.id, k + 1]));
-    const parImport = new Map(
-      imports.map((i) => [
-        i.id,
-        {
-          ...i,
-          produits: [],
-          ordre_attente: rang.get(i.id) ?? null, // 1 = le prochain à ajouter au stock
-          bloque_par: null, // plusieurs imports en même temps : aucun import n'en bloque un autre (2026-12-01)
-        },
-      ])
-    );
-    // Emplacement imposé de chaque colis (lignes dont la réception est validée)
-    const [affectations] = await db.query(
-`SELECT a.id, a.reception_id, a.colis, a.emplacement, a.range_le IS NOT NULL AS est_range, p.numero AS palette
-       FROM affectations_colis a LEFT JOIN palettes_reception p ON p.id = a.palette_id ORDER BY a.colis, a.id`
-    );
-    const parLigne = new Map();
-    for (const a of affectations) {
-      parLigne.set(a.reception_id, [...(parLigne.get(a.reception_id) ?? []), { id: a.id, colis: a.colis, emplacement: a.emplacement, range: !!a.est_range, palette: a.palette }]);
-    }
-    // Réception mobile : colis reçus / attendus, écarts, rangement
-    const av = await RI.avancement(db, imports.map((i) => i.id));
-    for (const l of lignes) {
-      const suivi = av.get(l.import_id)?.lignes.get(l.id);
-      parImport.get(l.import_id)?.produits.push({
-        ...avecReclamation(avecMesures(l)),
-        recus: suivi?.recus ?? 0, en_trop: suivi?.en_trop ?? 0, ranges: suivi?.ranges ?? 0,
-        colis_recus: suivi?.colis_recus ?? [], colis_en_trop: suivi?.colis_en_trop ?? [], colis_ranges: suivi?.colis_ranges ?? [],
-        affectations: parLigne.get(l.id) ?? [],
-      });
-    }
-    // Palettes de cosses (cartons et cosses séparées), cartons, et produits hors import en attente du catalogue Articles
-    const [cartons] = await db.query(`${C.SELECT_CARTON} ORDER BY c.import_id, c.contenu, c.numero`); // cartons de cosses, puis de sachets (numérotés à part)
-    for (const c of cartons) {
-      const i = parImport.get(c.import_id);
-      if (i) i.cartons = [...(i.cartons ?? []), await C.vueCarton(db, c)];
-    }
-    const [palettesCosses] = await db.query(`${P.SELECT_PALETTE} ORDER BY p.import_id, FIELD(COALESCE(p.famille, 'cosse'), 'cosse', 'connecteur', 'bobine'), p.numero`); // par famille (numérotées à part)
-    for (const p of palettesCosses) {
-      const i = parImport.get(p.import_id);
-      if (i) i.palettes_cosses = [...(i.palettes_cosses ?? []), await P.vuePalette(db, p)];
-    }
-    const [horsImport] = await db.query(
-      `SELECT import_id, reference, COUNT(*) AS n FROM controles_mobile
-       WHERE controle = 'reception' AND resultat = 'inconnu' AND reference IS NOT NULL AND reception_id IS NULL AND import_id IS NOT NULL
-       GROUP BY import_id, reference`
-    );
-    for (const h of horsImport) {
-      const i = parImport.get(h.import_id);
-      if (i?.reception === 'terminee') i.hors_import_en_attente = [...(i.hors_import_en_attente ?? []), { reference: h.reference, colis: Number(h.n) }];
-    }
-    // Sorties urgentes : colis sortis vers la production pendant la réception (ou posés, en attente de sortie)
-    const [urgences] = await db.query(
-      `SELECT u.id, u.import_id, u.reception_id, u.colis, u.reference, u.lot, u.destination, u.statut, u.emplacement, u.stock_existant, u.export_id,
-              m.matricule AS par, a.matricule AS autorise_par,
-              DATE_FORMAT(u.date_demande, '%Y-%m-%dT%H:%i:%s') AS date_demande,
-              DATE_FORMAT(u.date_sortie, '%Y-%m-%dT%H:%i:%s') AS date_sortie
-       FROM sorties_urgentes u
-       LEFT JOIN utilisateurs m ON m.id = u.utilisateur_id
-       LEFT JOIN utilisateurs a ON a.id = u.autorise_par
-       WHERE u.statut <> 'annulee' OR u.date_posee IS NOT NULL
-       ORDER BY u.date_demande, u.id`
-    );
-    for (const u of urgences) {
-      const i = parImport.get(u.import_id);
-      if (i) i.urgences = [...(i.urgences ?? []), u];
-    }
-    for (const i of parImport.values()) {
-      i.cartons = i.cartons ?? [];
-      i.palettes_cosses = i.palettes_cosses ?? [];
-      i.hors_import_en_attente = i.hors_import_en_attente ?? [];
-      i.urgences = i.urgences ?? [];
-      const a = av.get(i.id);
-      i.ajout_force = !!i.ajout_force;
-      i.etape = RI.etape(i, a);
-      i.avancement = a && { attendus: a.attendus, recus: a.recus, manquants: a.manquants, en_trop: a.en_trop, hors_import: a.hors_import, ranges: a.ranges, colis_recus: a.colis_recus, anomalies: RI.anomaliesAffichees(i, a) };
-      // Import résumé : références annoncées (total de pièces) et ce qui en est reçu
-      i.pieces = a?.pieces ?? null;
-    }
-    res.json([...parImport.values()]);
+    if (req.query.page === undefined) return res.json(await listeImports());
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const taille = Math.min(Math.max(Number.parseInt(req.query.taille, 10) || 20, 1), 100);
+    const { ou, valeurs } = filtresImports(req.query);
+    const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM imports i ${ou}`, valeurs);
+    const [ids] = await db.query(`SELECT i.id FROM imports i ${ou} ORDER BY i.date_creation DESC, i.id DESC LIMIT ? OFFSET ?`, [...valeurs, taille, (page - 1) * taille]);
+    const [[c]] = await db.query("SELECT COUNT(*) AS tous, COALESCE(SUM(statut = 'en_attente'), 0) AS en_attente, COALESCE(SUM(statut = 'ajoute'), 0) AS ajoute FROM imports");
+    res.json({
+      lignes: await listeImports(ids.map((x) => x.id)), total: Number(total), page, taille,
+      compteurs: { tous: Number(c.tous), en_attente: Number(c.en_attente), ajoute: Number(c.ajoute) },
+    });
   } catch (err) { next(err); }
 });
 

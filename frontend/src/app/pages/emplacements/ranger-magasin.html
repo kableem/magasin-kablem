@@ -98,7 +98,7 @@
 
       <!-- Déplacements refusés : le contrôle a joué -->
       <section class="carte bloc">
-        <h3>Refusés par les contrôles <small>rien n'a bougé</small></h3>
+        <h3>Refusés par les contrôles <small>rien n'a bougé{{ s.refus.length >= 200 ? ' · les 200 derniers, tous dans le Journal' : '' }}</small></h3>
         @if (s.refus.length) {
           <ul class="refus">
             @for (r of s.refus; track r.id) {

@@ -157,7 +157,7 @@ router.put('/:id/taille', async (req, res, next) => {
   }
 });
 
-// Changement rapide du type d'une cosse (axiale : 3 par palette ; plat : 10 par palette)
+// Changement rapide du type d'une cosse (axiale : 12 seules, 6 ou 3 avec des plates ; plat : 10 par palette)
 router.put('/:id/type-cosse', async (req, res, next) => {
   const connexion = await db.getConnection();
   try {

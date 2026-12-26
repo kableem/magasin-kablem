@@ -31,6 +31,11 @@ function tauxPalette(code, lignes) {
   if (lignes.some((l) => l.palette_cosses_id)) return 1; // une palette de cosses occupe tout l'emplacement
   const premiere = lignes[0];
   if (premiere.type === 'connecteur') return 1;
+  if (premiere.type === 'cosse') {
+    // cosses séparées : la plus remplie des deux (plates sur 10, axiales sur 12, 6 ou 3 selon les plates)
+    const { plates, axiales } = R.compterCosses(lignes);
+    return Math.min(Math.max(plates / R.COSSES_PAR_PALETTE, axiales / R.maxAxiales(plates)), 1);
+  }
   const n = lignes.reduce((s, l) => s + l.quantite, 0);
   return Math.min(n / R.capacite(premiere), 1);
 }

@@ -58,6 +58,9 @@ const COULEURS = {
   deplacement_refuse: 'rouge',
   carton: 'orange',
   correction: 'orange', // correction d'une erreur à la réception (migration 044)
+  carton_ouvert: 'vert', // connecteurs par sachet : ticket du carton lu, le sachet est attendu (migration 062)
+  sachet_compte: 'vert', // carton sans ticket de l'application : un sachet compté (migration 065)
+  carton_compte: 'orange', // ticket du carton créé avec les sachets comptés : à imprimer puis scanner (migration 065)
 };
 const TITRES = {
   conforme: 'Conforme',
@@ -82,6 +85,9 @@ const TITRES = {
   deplacement_refuse: 'Déplacement refusé',
   carton: 'Cosse dans un carton',
   correction: 'Correction du magasinier',
+  carton_ouvert: 'Carton ouvert : scannez le sachet',
+  sachet_compte: 'Sachet compté',
+  carton_compte: 'Ticket du carton créé : à imprimer',
 };
 const ALERTES = ['ecart_quantite', 'faux_emplacement', 'inconnu', 'mauvais_produit', 'stock_modifie', 'deplacement_refuse', 'correction'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

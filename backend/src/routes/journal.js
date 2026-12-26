@@ -1,5 +1,6 @@
 // Journal des contrôles du mobile (administrateur, chef de magasin) : contrôler le travail des magasiniers.
 //   GET /api/journal                 contrôles filtrés (les alertes par défaut), 1000 au plus
+//   GET /api/journal?page=1&taille=200   une page des contrôles filtrés : { lignes, total, page, taille } (tout l'historique)
 //   GET /api/journal/resume          compteurs par résultat et par magasinier (mêmes filtres)
 //   GET /api/journal/utilisateurs    magasiniers ayant des contrôles (filtre)
 //   GET /api/journal/excel | /pdf    tout le journal filtré
@@ -33,12 +34,13 @@ function filtres(q) {
     conditions.push('c.controle = ?');
     valeurs.push(q.controle);
   }
+  // dates comparées directement à la colonne (et non DATE(colonne)) : MySQL lit seulement la période, par l'index
   if (/^\d{4}-\d{2}-\d{2}$/.test(q.du || '')) {
-    conditions.push('DATE(c.date_controle) >= ?');
+    conditions.push('c.date_controle >= ?');
     valeurs.push(q.du);
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(q.au || '')) {
-    conditions.push('DATE(c.date_controle) <= ?');
+    conditions.push('c.date_controle < DATE_ADD(?, INTERVAL 1 DAY)');
     valeurs.push(q.au);
   }
   if (Number(q.utilisateur) > 0) {
@@ -53,8 +55,18 @@ function filtres(q) {
   return { ou: conditions.length ? 'WHERE ' + conditions.join(' AND ') : '', valeurs };
 }
 
-async function charger(q, limite = 1000) {
+// Index du journal (migration 063 : date, id et toutes les colonnes des filtres) : MySQL lit l'index seul, sans les lignes.
+// Indication sans risque : si l'index manque, MySQL l'ignore (simple avertissement) et choisit lui-même.
+const INDEX_JOURNAL = '/*+ INDEX(c idx_controle_journal) */';
+
+async function charger(q, limite = 1000, decalage = 0) {
   const { ou, valeurs } = filtres(q);
+  // une page : d'abord les contrôles de la page, cherchés dans l'index seul (même filtre, même ordre), puis leur détail.
+  // Les pages anciennes et les filtres rares restent rapides quand le journal grandit.
+  const page = limite
+    ? `JOIN (SELECT ${INDEX_JOURNAL} c.id FROM controles_mobile c ${ou} ORDER BY c.date_controle DESC, c.id DESC
+             LIMIT ${Number(limite)}${decalage ? ' OFFSET ' + Number(decalage) : ''}) AS choix ON choix.id = c.id`
+    : '';
   const [lignes] = await db.query(
     `SELECT c.id, c.controle, c.resultat, c.reference, c.lot, c.ticket, c.quantite_ticket, c.quantite_attendue, c.ecart,
             c.emplacement_prevu, c.emplacement_scanne, c.saisie_manuelle, c.message,
@@ -62,12 +74,12 @@ async function charger(q, limite = 1000) {
             c.import_id, i.numero_livraison, c.preparation_id, p.destination,
             u.id AS utilisateur_id, u.matricule, u.matricule AS par, u.role
      FROM controles_mobile c
+     ${page}
      LEFT JOIN utilisateurs u ON u.id = c.utilisateur_id
      LEFT JOIN imports i ON i.id = c.import_id
      LEFT JOIN preparations_export p ON p.id = c.preparation_id
-     ${ou}
-     ORDER BY c.date_controle DESC, c.id DESC
-     ${limite ? 'LIMIT ' + Number(limite) : ''}`,
+     ${limite ? '' : ou}
+     ORDER BY c.date_controle DESC, c.id DESC`,
     valeurs
   );
   return lignes.map((l) => ({
@@ -113,17 +125,32 @@ const lieu = (l) => {
   return '';
 };
 
+// les comptes qui ont au moins un contrôle : un seul contrôle cherché par compte (index utilisateur_id), au lieu de
+// relire tous les contrôles pour en tirer les comptes
 async function listeUtilisateurs() {
   const [u] = await db.query(
-    `SELECT DISTINCT u.id, u.matricule, u.matricule AS nom, u.role
-     FROM controles_mobile c JOIN utilisateurs u ON u.id = c.utilisateur_id ORDER BY u.matricule`
+    `SELECT u.id, u.matricule, u.matricule AS nom, u.role
+     FROM utilisateurs u
+     WHERE (SELECT c.id FROM controles_mobile c WHERE c.utilisateur_id = u.id LIMIT 1) IS NOT NULL
+     ORDER BY u.matricule`
   );
   return u;
 }
 
+// Taille d'une page du journal (page web) : 200 par défaut, 500 au plus
+const lirePage = (q) => ({
+  page: Math.max(Number.parseInt(q.page, 10) || 1, 1),
+  taille: Math.min(Math.max(Number.parseInt(q.taille, 10) || 200, 1), 500),
+});
+
 router.get('/', async (req, res, next) => {
   try {
-    res.json(await charger(req.query));
+    if (req.query.page === undefined) return res.json(await charger(req.query));
+    // une page : tout l'historique reste consultable, page après page (avec le nombre total de lignes)
+    const { page, taille } = lirePage(req.query);
+    const { ou, valeurs } = filtres(req.query);
+    const [[{ total }]] = await db.query(`SELECT ${INDEX_JOURNAL} COUNT(*) AS total FROM controles_mobile c ${ou}`, valeurs);
+    res.json({ lignes: await charger(req.query, taille, (page - 1) * taille), total: Number(total), page, taille });
   } catch (err) { next(err); }
 });
 
@@ -137,12 +164,14 @@ router.get('/utilisateurs', async (req, res, next) => {
 router.get('/resume', async (req, res, next) => {
   try {
     const { ou, valeurs } = filtres({ ...req.query, niveau: 'tout', resultat: undefined });
+    // compteurs calculés sur les contrôles seuls, puis le matricule de chacun (bien plus rapide sur tout l'historique)
     const [lignes] = await db.query(
-      `SELECT c.resultat, c.utilisateur_id, u.matricule, u.matricule AS nom, COUNT(*) AS n,
-              SUM(c.saisie_manuelle) AS manuels
-       FROM controles_mobile c LEFT JOIN utilisateurs u ON u.id = c.utilisateur_id
-       ${ou}
-       GROUP BY c.resultat, c.utilisateur_id, u.matricule, nom`,
+      `SELECT a.resultat, a.utilisateur_id, u.matricule, u.matricule AS nom, a.n, a.manuels
+       FROM (SELECT ${INDEX_JOURNAL} c.resultat, c.utilisateur_id, COUNT(*) AS n, SUM(c.saisie_manuelle) AS manuels
+             FROM controles_mobile c
+             ${ou}
+             GROUP BY c.resultat, c.utilisateur_id) a
+       LEFT JOIN utilisateurs u ON u.id = a.utilisateur_id`,
       valeurs
     );
     const parResultat = {};

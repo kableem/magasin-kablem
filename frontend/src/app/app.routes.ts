@@ -27,6 +27,8 @@ export const routes: Routes = [
   { path: 'stock', component: Stock, canActivate: [authGuard], title: 'Gestion de stock · Magasin Kablem' },
   { path: 'import', component: Import, canActivate: [authGuard], title: 'Import · Magasin Kablem' },
   { path: 'export', component: Export, canActivate: [authGuard], title: 'Export · Magasin Kablem' },
+  // impression des tickets des cartons de connecteurs (sachets) ; badge rouge dans le menu
+  { path: 'tickets-connecteurs', loadComponent: () => import('./pages/tickets-connecteurs/tickets-connecteurs').then((m) => m.TicketsConnecteurs), canActivate: [authGuard], title: 'Tickets connecteurs · Magasin Kablem' },
   { path: 'reclamations', component: Reclamations, canActivate: [authGuard], title: 'Réclamations · Magasin Kablem' },
   {
     path: 'journal',

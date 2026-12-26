@@ -11,10 +11,15 @@
 //   - le lot douteux (date, heure, QR collé, référence, trop court) : à corriger à la main ;
 //   - date de réception = colonne « data » ; vide, année seule ou dans le futur : à corriger ;
 //   - la référence doit être dans le catalogue Articles, de la bonne famille pour l'emplacement.
+//   - Connecteurs (décision du 2026-12-26) : le lot doit être celui du ticket, sinon le ticket ne passe pas à la sortie
+//     (« Garder » impossible : le lot faux se corrige à la main). Un carton déjà entamé dans l'ancienne application
+//     (moins de pièces que le carton habituel de la référence, ou le reste de qta ÷ stdpack : 3450 ÷ 500 = 6 cartons
+//     de 500 + 1 carton entamé de 450) devient un carton entamé de l'application avec un nouveau ticket à imprimer.
 const { codeDuNumero, typeEmplacement, nomEmplacement } = require('./plan');
 const { normaliserReference, typesDuCatalogue } = require('./articles');
 const { lireXls } = require('./lire-excel');
 const ExcelJS = require('exceljs');
+const { ticketPossible, lotDuTicket } = require('./cartons-entames');
 
 const MAX_LIGNES = 20000;
 const MAX_NOMBRE = 1000000;
@@ -218,6 +223,9 @@ function lireDate(brut, maintenant = new Date()) {
 // Date du jour au format du fichier : « 15/12/2026 »
 const formatJour = (d) => `${deuxChiffres(d.getDate())}/${deuxChiffres(d.getMonth() + 1)}/${d.getFullYear()}`;
 
+// Lot écrit comme sur les tickets : « 202514534 », « 202514534-1 », lot double « 202616162-3/202616333-3 »
+const lotDeTickets = (lot) => String(lot ?? '').split('/').every((x) => /^\d{4,12}(-\d{1,4})?$/.test(x.trim()));
+
 // Lot douteux : { sorte, message } ou null si le lot paraît juste
 function lotDouteux(lot, reference) {
   const t = String(lot ?? '').trim();
@@ -247,8 +255,14 @@ function analyserLigne(brute, maintenant) {
     lot_accepte: !!brute?.lot_accepte,
     nombre_verifie: !!brute?.nombre_verifie, // carton de cosses à 1 produit : vérifié, gardé
     retiree: !!brute?.retiree,
+    // connecteur : carton entamé coché (true) ou décoché (false) à la main ; null : proposé par l'analyse
+    entame_saisi: brute?.entame_saisi === true ? true : brute?.entame_saisi === false ? false : null,
   };
-  const sortie = { ...l, code: null, numero: null, famille: null, nombre: null, pieces: null, niveau: null, date: null, etat: 'ok', problemes: [], motif: null };
+  const sortie = {
+    ...l, code: null, numero: null, famille: null, nombre: null, pieces: null, niveau: null, date: null, etat: 'ok', problemes: [], motif: null,
+    // connecteurs entamés : entames cartons de la ligne ont pieces_entame pièces (carton plein : pieces_normales)
+    entame_possible: false, entame_suggere: false, entame: false, entame_reste: false, entames: 0, pieces_entame: null, pieces_normales: null,
+  };
   const ignorer = (motif) => ({ ...sortie, etat: 'ignoree', motif });
   if (l.retiree) return ignorer('retirée à la main');
 
@@ -276,7 +290,7 @@ function analyserLigne(brute, maintenant) {
   } else {
     if (l.nombre_saisi === null && (qta === null || qta === 0)) return ignorer(l.qta ? 'quantité 0' : 'quantité vide');
     if (!l.reference) probleme('reference', 'référence manquante');
-    analyserNombre(l, qta, sortie, probleme);
+    analyserNombre(l, qta, sortie, probleme, famille);
     // un carton ne contient presque jamais une seule cosse : à vérifier (qta et stdpack se corrigent, ou « Garder 1 »)
     if (famille === 'carton_cosse' && sortie.nombre === 1 && l.nombre_saisi === null && !l.nombre_verifie) {
       probleme('nombre', `un seul produit dans ce carton (${l.qta} ÷ ${l.stdpack}) : vérifiez qta et stdpack, ou gardez 1`, 'carton_1');
@@ -291,7 +305,10 @@ function analyserLigne(brute, maintenant) {
     sortie.date = d.date ?? lireDate(formatJour(maintenant), maintenant).date;
   } else {
     const douteux = lotDouteux(l.lot, l.reference);
-    if (douteux && (douteux.sorte === 'vide' || !l.lot_accepte)) probleme('lot', douteux.message, douteux.sorte);
+    // connecteur : le lot doit être celui du ticket (scanné à la sortie) ; « Garder » est impossible
+    if (douteux && famille === 'connecteur') probleme('lot', `${douteux.message} : tapez le lot du ticket (connecteur : son ticket ne passerait pas à la sortie)`, 'lot_connecteur');
+    else if (famille === 'connecteur' && !lotDeTickets(l.lot)) probleme('lot', `lot « ${l.lot} » : tapez le lot du ticket, en chiffres (ex. 202514534 ; connecteur : son ticket ne passerait pas à la sortie)`, 'lot_connecteur');
+    else if (douteux && (douteux.sorte === 'vide' || !l.lot_accepte)) probleme('lot', douteux.message, douteux.sorte);
 
     const d = lireDate(l.data, maintenant);
     if (d.erreur) probleme('data', d.erreur);
@@ -304,7 +321,8 @@ function analyserLigne(brute, maintenant) {
 
 // Nombre de produits = qta ÷ stdpack ; pièces de chaque produit = stdpack (comme la quantité du ticket vert).
 // Si le nombre est tapé à la main et que qta ne fait pas nombre × stdpack, les pièces restent inconnues.
-function analyserNombre(l, qta, sortie, probleme) {
+// Connecteur : le reste de qta ÷ stdpack est un carton entamé (sauf si « entamé » est décoché).
+function analyserNombre(l, qta, sortie, probleme, famille = null) {
   const std = lireNombre(l.stdpack);
   const stdValide = Number.isInteger(std) && std >= 1 && std <= 10000000;
   if (l.nombre_saisi !== null) {
@@ -313,7 +331,15 @@ function analyserNombre(l, qta, sortie, probleme) {
   } else {
     if (qta < 0) probleme('nombre', `quantité négative (${l.qta})`);
     else if (!std || std <= 0) probleme('nombre', 'stdpack manquant : tapez le nombre de produits');
-    else if (!Number.isInteger(qta / std)) probleme('nombre', `${l.qta} ÷ ${l.stdpack} = ${(qta / std).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} : tapez le nombre de produits`);
+    else if (!Number.isInteger(qta / std) && famille === 'connecteur' && stdValide && Number.isInteger(qta) && Math.floor(qta / std) < MAX_NOMBRE) {
+      sortie.entame_possible = true;
+      if (l.entame_saisi !== false) {
+        const pleins = Math.floor(qta / std);
+        Object.assign(sortie, { nombre: pleins + 1, pieces: std, entame: true, entame_reste: true, entames: 1, pieces_entame: qta - pleins * std, pieces_normales: std });
+        return;
+      }
+      probleme('nombre', `${l.qta} ÷ ${l.stdpack} = ${(qta / std).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} : cochez « entamé » (le reste est un carton entamé) ou tapez le nombre de produits`);
+    } else if (!Number.isInteger(qta / std)) probleme('nombre', `${l.qta} ÷ ${l.stdpack} = ${(qta / std).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} : tapez le nombre de produits`);
     else if (qta / std > MAX_NOMBRE) probleme('nombre', 'nombre trop grand');
     else sortie.nombre = qta / std;
   }
@@ -340,6 +366,7 @@ async function analyserLignes(connexion, brutes, maintenant = new Date()) {
     }
     l.etat = l.problemes.length ? 'corriger' : 'ok';
   }
+  analyserEntames(lignes);
   const ok = lignes.filter((l) => l.etat === 'ok');
   const parFamille = {};
   for (const f of Object.keys(LIBELLE_FAMILLE)) {
@@ -354,9 +381,49 @@ async function analyserLignes(connexion, brutes, maintenant = new Date()) {
       corriger: lignes.filter((l) => l.etat === 'corriger').length,
       ignorees: lignes.filter((l) => l.etat === 'ignoree').length,
       produits: ok.reduce((s, l) => s + l.nombre, 0),
+      entames: ok.reduce((s, l) => s + (l.entame ? l.entames : 0), 0), // cartons de connecteurs entamés (nouveau ticket)
       familles: parFamille,
     },
   };
+}
+
+// Pièces du carton habituel de chaque référence de connecteur : le stdpack le plus fréquent de ses lignes (une ligne de
+// l'ancienne application = un carton) ; à égalité, le plus grand.
+function piecesHabituelles(lignes) {
+  const parRef = new Map();
+  for (const l of lignes) {
+    if (l.famille !== 'connecteur' || l.etat === 'ignoree' || !l.pieces || !l.reference) continue;
+    const m = parRef.get(l.reference) ?? new Map();
+    m.set(l.pieces, (m.get(l.pieces) ?? 0) + 1);
+    parRef.set(l.reference, m);
+  }
+  const habituel = new Map();
+  for (const [ref, m] of parRef) habituel.set(ref, [...m].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0]);
+  return habituel;
+}
+
+// Connecteurs déjà entamés dans l'ancienne application (décision du 2026-12-26). Proposé : un seul carton sur la ligne,
+// avec moins de pièces que le carton habituel de la référence (2425 au lieu de 3600) ; l'administrateur coche ou décoche.
+// Chaque carton entamé aura un nouveau ticket : son lot doit pouvoir s'écrire sur un ticket.
+function analyserEntames(lignes) {
+  const habituel = piecesHabituelles(lignes);
+  for (const l of lignes) {
+    if (l.famille !== 'connecteur' || l.etat === 'ignoree') continue;
+    if (!l.entame_reste && l.pieces && l.nombre) {
+      const h = habituel.get(l.reference) ?? l.pieces;
+      l.entame_possible = true;
+      l.entame_suggere = l.nombre === 1 && h > l.pieces;
+      l.entame = l.entame_saisi ?? l.entame_suggere;
+      if (l.entame) Object.assign(l, { entames: l.nombre, pieces_entame: l.pieces, pieces_normales: Math.max(h, l.pieces) });
+    }
+    if (!l.entame || !l.reference) continue;
+    if (!l.problemes.some((p) => p.champ === 'lot') && !lotDuTicket(l.lot)) {
+      l.problemes.push({ champ: 'lot', message: `carton entamé : son nouveau ticket demande le lot du ticket (4 à 12 chiffres, ex. 202514534), pas « ${l.lot} »`, sorte: 'lot_entame' });
+    } else if (lotDuTicket(l.lot) && !ticketPossible(l.reference, l.lot)) {
+      l.problemes.push({ champ: 'reference', message: `carton entamé : la référence « ${l.reference} » ne peut pas aller sur un ticket (« ; » ou « | »)`, sorte: null });
+    }
+    l.etat = l.problemes.length ? 'corriger' : 'ok';
+  }
 }
 
 module.exports = {

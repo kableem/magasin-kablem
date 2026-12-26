@@ -62,7 +62,8 @@ function remplissage(lignes) {
   if (premier.type === 'cosse') {
     const axiales = lignes.filter(R.estAxiale).reduce((t, l) => t + Number(l.quantite), 0);
     const plates = n - axiales;
-    const morceaux = [plates && `${plates}/${R.COSSES_PAR_PALETTE} cosses plates`, axiales && `${axiales}/${R.COSSES_AXIALES_PAR_PALETTE} axiales`].filter(Boolean);
+    // axiales : 12 seules, 6 avec 1 à 5 plates, 3 avec 6 à 10 plates
+    const morceaux = [plates && `${plates}/${R.COSSES_PAR_PALETTE} cosses plates`, axiales && `${axiales}/${R.maxAxiales(plates)} axiales`].filter(Boolean);
     return { n, capacite: null, plates, axiales, libelle: morceaux.join(' · ') };
   }
   const capacite = R.capacite(premier);

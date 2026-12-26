@@ -123,13 +123,17 @@ function niveauxAPrendre(bobines, emplacement, quantite, deja = 0) {
   return niv.length ? niv.join(' et ') : null;
 }
 
-// Ajoute pieces / pieces_approx (et niveau_wip, bobines WIP P1) à des lignes de stock ({ reception_id, quantite })
+// Ajoute pieces / pieces_approx (et niveau_wip, bobines WIP P1) à des lignes de stock ({ reception_id, quantite }).
+// Cartons de connecteurs entamés (sachets sortis, migration 062) : leurs pièces restantes seulement.
 async function avecPieces(connexion, lignes) {
   const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
   const niveaux = await niveauxWip(connexion, lignes.map((l) => l.reception_id));
+  const sachets = await require('./cartons-entames').piecesSortiesParLigne(connexion, lignes.map((l) => l.reception_id));
   return lignes.map((l) => {
     const p = piecesDe(infos.get(l.reception_id), l.quantite);
-    return { ...l, pieces: p?.pieces ?? null, pieces_approx: p?.approx ?? false, niveau_wip: niveaux.get(l.reception_id) ?? null };
+    const sorties = sachets.get(`${l.reception_id}|${l.emplacement ?? ''}`) ?? 0;
+    const pieces = p ? Math.max(p.pieces - sorties, 0) : null;
+    return { ...l, pieces, pieces_approx: p?.approx ?? false, niveau_wip: niveaux.get(l.reception_id) ?? null };
   });
 }
 

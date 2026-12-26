@@ -4,11 +4,13 @@ import { DatePipe } from '@angular/common';
 import { DemandesProduction } from './demandes-production';
 import { FichierBobines } from './fichier-bobines';
 import { SituationReference } from './situation-reference';
+import { Pagination } from '../pagination/pagination';
 import { HttpClient } from '@angular/common/http';
 import { AuthService } from '../../services/auth';
 import { ToastService } from '../../services/toast';
 import {
   ExportProduction,
+  FiltresSorties,
   ReceptionService,
   TYPES_PRODUIT,
   TypeProduit,
@@ -20,7 +22,7 @@ import {
 // (bouton « Exporter ») : les lots et les emplacements sont imposés par le FIFO.
 @Component({
   selector: 'app-export',
-  imports: [FormsModule, DatePipe, DemandesProduction, FichierBobines, SituationReference],
+  imports: [FormsModule, DatePipe, DemandesProduction, FichierBobines, SituationReference, Pagination],
   templateUrl: './export.html',
   styleUrl: './export.css',
 })
@@ -39,9 +41,15 @@ export class Export implements OnInit {
   readonly libelle = libelleProduit;
   readonly nombre = formatNombre;
 
+  // Détail des sorties : une page de 100 sorties, filtrée par le serveur (tout l'historique reste consultable)
   exports = signal<ExportProduction[]>([]);
   chargement = signal(true);
   erreur = signal('');
+  readonly taille = 100;
+  readonly page = signal(1);
+  readonly total = signal(0); // sorties qui correspondent aux filtres
+  private attenteFiltres: ReturnType<typeof setTimeout> | undefined;
+  private derniereRequete = 0; // une réponse plus ancienne que la dernière demande est ignorée
 
   // Filtres combinables
   filtreReference = signal('');
@@ -57,37 +65,48 @@ export class Export implements OnInit {
       ).length
   );
 
-  readonly filtres = computed(() => {
-    const ref = this.filtreReference().trim().toLowerCase();
-    const lot = this.filtreLot().trim().toLowerCase();
-    const type = this.filtreType();
-    const du = this.dateDu();
-    const au = this.dateAu();
-    return this.exports().filter((e) => {
-      const jour = e.date_export.slice(0, 10);
-      return (
-        (!ref || e.reference.toLowerCase().includes(ref)) &&
-        (!lot || e.details.some((d) => d.lot.toLowerCase().includes(lot))) &&
-        (!type || e.type === type) &&
-        (!du || jour >= du) &&
-        (!au || jour <= au)
-      );
-    });
-  });
+  // Filtres appliqués par le serveur (mêmes règles qu'avant : référence et lot = partie du texte, type, période)
+  private filtres(): FiltresSorties {
+    return { reference: this.filtreReference().trim(), lot: this.filtreLot().trim(), type: this.filtreType(), du: this.dateDu(), au: this.dateAu() };
+  }
 
-  readonly totalSorti = computed(() => this.filtres().reduce((s, e) => s + e.quantite, 0));
+  // produits (colis) sortis ; les sorties par sachet sont comptées à part (toutes les sorties filtrées)
+  readonly totalSorti = signal(0);
+  readonly totalSachets = signal(0);
 
   ngOnInit(): void {
-    this.service.getExports().subscribe({
-      next: (data) => {
-        this.exports.set(data);
+    this.charger(1);
+  }
+
+  // Charge une page du détail des sorties (filtres du moment)
+  charger(page: number): void {
+    const requete = ++this.derniereRequete;
+    this.chargement.set(true);
+    this.service.getExportsPage(this.filtres(), page, this.taille).subscribe({
+      next: (r) => {
+        if (requete !== this.derniereRequete) return;
+        // la dernière page s'est vidée (sortie supprimée) : la page d'avant
+        if (!r.lignes.length && r.page > 1 && r.total > 0) return this.charger(Math.ceil(r.total / r.taille));
+        this.exports.set(r.lignes);
+        this.page.set(r.page);
+        this.total.set(r.total);
+        this.totalSorti.set(r.total_produits);
+        this.totalSachets.set(r.total_sachets);
         this.chargement.set(false);
+        this.erreur.set('');
       },
       error: () => {
+        if (requete !== this.derniereRequete) return;
         this.chargement.set(false);
         this.erreur.set('Impossible de charger les exports (API lancée ?)');
       },
     });
+  }
+
+  // Un filtre change : la 1re page est rechargée (après une courte pause pendant la saisie)
+  filtrer(): void {
+    clearTimeout(this.attenteFiltres);
+    this.attenteFiltres = setTimeout(() => this.charger(1), 300);
   }
 
   // Administrateur : la sortie est effacée tout de suite ; les produits ne reviennent pas au stock
@@ -96,7 +115,7 @@ export class Export implements OnInit {
     this.http.delete<{ message: string }>(`/api/admin/exports/${e.id}`).subscribe({
       next: () => {
         this.suppression.set(null);
-        this.exports.update((l) => l.filter((x) => x.id !== e.id));
+        this.charger(this.page()); // la page et les totaux sont relus
         this.toast.afficher(`Sortie supprimée : ${e.quantite} × ${e.reference}`);
       },
       error: (err) => {
@@ -112,5 +131,7 @@ export class Export implements OnInit {
     this.filtreType.set('');
     this.dateDu.set('');
     this.dateAu.set('');
+    clearTimeout(this.attenteFiltres);
+    this.charger(1);
   }
 }

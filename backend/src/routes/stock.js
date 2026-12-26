@@ -445,17 +445,25 @@ router.get('/verification', async (req, res, next) => {
     const nomProduit = (l) => `${l.reference} lot ${l.lot}`;
 
     // 1. Quantités : stock = reçu - réclamé - sorti
+    // chaque total est calculé une fois par table (sous-requêtes groupées), et non une fois par ligne d'import
     const [attendus] = await db.query(
       `SELECT r.id, r.reference, r.lot, r.quantite AS recu,
-              COALESCE((SELECT SUM(rc.quantite) FROM reclamations rc WHERE rc.reception_id = r.id), 0) AS reclame,
-              COALESCE((SELECT SUM(d.quantite) FROM export_details d WHERE d.reception_id = r.id), 0) AS sorti,
-              COALESCE((SELECT SUM(p.quantite) FROM placements p WHERE p.reception_id = r.id), 0) AS en_stock,
-              COALESCE((SELECT SUM(pr.quantite - pr.ranges) FROM plans_rangement pr WHERE pr.reception_id = r.id), 0)
+              COALESCE(rc.q, 0) AS reclame,
+              COALESCE(d.q, 0) AS sorti,
+              COALESCE(p.q, 0) AS en_stock,
+              COALESCE(pr.q, 0)
               -- colis sur une palette (bobines, cartons de cosses) pas encore rangée : ils entrent au stock avec leur palette
-              + (SELECT COUNT(*) FROM controles_mobile c JOIN palettes_cosses pc ON pc.id = c.palette_cosses_id
-                 WHERE c.reception_id = r.id AND c.controle = 'reception' AND c.resultat IN ('conforme', 'ecart_quantite') AND pc.statut <> 'rangee') AS a_ranger
+              + COALESCE(pal.n, 0) AS a_ranger
        FROM receptions r
-       JOIN imports i ON i.id = r.import_id AND i.statut = 'ajoute'`
+       JOIN imports i ON i.id = r.import_id AND i.statut = 'ajoute'
+       LEFT JOIN (SELECT reception_id, SUM(quantite) AS q FROM reclamations GROUP BY reception_id) rc ON rc.reception_id = r.id
+       LEFT JOIN (SELECT reception_id, SUM(quantite) AS q FROM export_details GROUP BY reception_id) d ON d.reception_id = r.id
+       LEFT JOIN (SELECT reception_id, SUM(quantite) AS q FROM placements GROUP BY reception_id) p ON p.reception_id = r.id
+       LEFT JOIN (SELECT reception_id, SUM(quantite - ranges) AS q FROM plans_rangement GROUP BY reception_id) pr ON pr.reception_id = r.id
+       LEFT JOIN (SELECT c.reception_id, COUNT(*) AS n FROM controles_mobile c JOIN palettes_cosses pc ON pc.id = c.palette_cosses_id
+                  WHERE c.controle = 'reception' AND c.resultat IN ('conforme', 'ecart_quantite') AND pc.statut <> 'rangee'
+                  GROUP BY c.reception_id) pal ON pal.reception_id = r.id
+       ORDER BY r.import_id, r.id`
     );
     // reçu - réclamé - sorti - pas encore rangé (places réservées) = en stock
     const attendu = (a) => Number(a.recu) - Number(a.reclame) - Number(a.sorti) - Number(a.a_ranger);
@@ -525,7 +533,15 @@ router.get('/verification', async (req, res, next) => {
         surcharges.push(`${code} : produits incompatibles sur la même palette (${[...new Set(unites.map((u) => u.reference))].join(', ')})`);
         continue;
       }
-      if (premier.type !== 'connecteur' && unites.length > R.capacite(premier) && !premier.palette_cosses_id) { // une palette de cosses occupe son emplacement à elle seule
+      if (premier.type === 'cosse' && !premier.palette_cosses_id) {
+        // cosses séparées : 10 plates ; axiales 12 seules, 6 avec 1 à 5 plates, 3 avec 6 à 10 plates
+        const { plates, axiales } = R.compterCosses(unites);
+        if (!R.cossesAcceptees(plates, axiales)) {
+          surcharges.push(plates > R.COSSES_PAR_PALETTE
+            ? `${code} : ${plates} cosses plates pour ${R.COSSES_PAR_PALETTE} maximum`
+            : `${code} : ${axiales} cosses axiales avec ${plates} plate(s), ${R.maxAxiales(plates)} axiales maximum`);
+        }
+      } else if (premier.type !== 'connecteur' && unites.length > R.capacite(premier) && !premier.palette_cosses_id) { // une palette de cosses occupe son emplacement à elle seule
         surcharges.push(`${code} : ${unites.length} produits pour ${R.capacite(premier)} maximum`);
       }
     }

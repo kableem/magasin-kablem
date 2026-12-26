@@ -82,7 +82,7 @@ export class ArticleService {
     return this.http.put<Article & { change: boolean; avant: number | null }>(`${this.apiUrl}/${id}/taille`, { bobines_par_palette: bobinesParPalette });
   }
 
-  // Type d'une cosse (axiale : 3 par palette, plat : 10) : vaut pour les prochains imports, noté dans l'historique
+  // Type d'une cosse (axiale : 12 seules, 6 ou 3 avec des plates ; plat : 10) : vaut pour les prochains imports, noté dans l'historique
   changerTypeCosse(id: number, type: TypeCosse): Observable<Article & { change: boolean; avant: TypeCosse | null }> {
     return this.http.put<Article & { change: boolean; avant: TypeCosse | null }>(`${this.apiUrl}/${id}/type-cosse`, { type_cosse: type });
   }

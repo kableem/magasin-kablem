@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { formatNombre } from '../../services/reception';
+import { Pagination } from '../pagination/pagination';
 import { AuthService } from '../../services/auth';
 import { ToastService } from '../../services/toast';
 
@@ -30,11 +31,12 @@ const LIBELLES: Record<StatutDemande, string> = {
 };
 
 // Demandes de matériel des filistes (migration 048), page Export du web : à servir (préparées sur le mobile, Export)
-// et traitées (7 derniers jours). Date, heure et matricule du filiste. Mise à jour toutes les 30 secondes.
+// et traitées (7 derniers jours, ou la période choisie : tout l'historique, page par page). Date, heure et matricule
+// du filiste. Mise à jour toutes les 30 secondes.
 @Component({
   selector: 'app-demandes-production',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, Pagination],
   template: `
     <section class="carte demandes">
       <header>
@@ -46,13 +48,25 @@ const LIBELLES: Record<StatutDemande, string> = {
             À servir <span class="nb" [class.alerte]="nbAServir() > 0">{{ nbAServir() }}</span>
           </button>
           <button type="button" role="tab" [class.actif]="onglet() === 'traitees'" [attr.aria-selected]="onglet() === 'traitees'" (click)="onglet.set('traitees')">
-            Traitées (7 jours) <span class="nb">{{ grouper(traitees()).length }}</span>
+            Traitées{{ du() || au() ? '' : ' (7 jours)' }} <span class="nb">{{ totalTraitees() }}</span>
           </button>
         </div>
       </header>
 
       @if (erreur()) {
         <p class="erreur">{{ erreur() }}</p>
+      }
+
+      <!-- Traitées : les 7 derniers jours, ou une autre période (tout l'historique reste consultable) -->
+      @if (onglet() === 'traitees') {
+        <div class="periode">
+          <label>Du <input type="date" [max]="au() || null" [value]="du()" (change)="choisirPeriode('du', $any($event.target).value)" /></label>
+          <label>au <input type="date" [min]="du() || null" [value]="au()" (change)="choisirPeriode('au', $any($event.target).value)" /></label>
+          @if (du() || au()) {
+            <button type="button" class="effacer" (click)="effacerPeriode()">7 derniers jours</button>
+          }
+        </div>
+        <app-pagination [page]="pageTraitees()" [taille]="tailleTraitees" [total]="totalTraitees()" (aller)="allerPage($event)" />
       }
 
       <div class="defilante">
@@ -109,11 +123,14 @@ const LIBELLES: Record<StatutDemande, string> = {
               </tr>
             }
             } @empty {
-              <tr><td [attr.colspan]="estAdministrateur() ? 9 : 8" class="vide">{{ onglet() === 'a_servir' ? 'Aucune demande à servir.' : 'Aucune demande traitée ces 7 derniers jours.' }}</td></tr>
+              <tr><td [attr.colspan]="estAdministrateur() ? 9 : 8" class="vide">{{ onglet() === 'a_servir' ? 'Aucune demande à servir.' : du() || au() ? 'Aucune demande traitée sur cette période.' : 'Aucune demande traitée ces 7 derniers jours.' }}</td></tr>
             }
           </tbody>
         </table>
       </div>
+      @if (onglet() === 'traitees') {
+        <app-pagination [page]="pageTraitees()" [taille]="tailleTraitees" [total]="totalTraitees()" (aller)="allerPage($event)" />
+      }
     </section>
   `,
   styles: `
@@ -157,6 +174,9 @@ const LIBELLES: Record<StatutDemande, string> = {
     .statut[data-statut='refusee'] { color: #b81818; background: #fde8e8; }
     .statut[data-statut='annulee'] { color: #6b7385; background: #eef1f6; }
     .vide { padding: 18px; text-align: center; color: var(--gris); }
+    .periode { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 13.5px; font-weight: 700; color: var(--gris); }
+    .periode input { margin-left: 6px; padding: 6px 8px; font: inherit; font-weight: 600; color: var(--nuit); border: 1px solid var(--bord); border-radius: 8px; }
+    .periode .effacer { padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; color: var(--nuit); background: #eef1f6; border: 0; border-radius: 99px; cursor: pointer; }
   `,
 })
 export class DemandesProduction implements OnInit, OnDestroy {
@@ -170,6 +190,13 @@ export class DemandesProduction implements OnInit, OnDestroy {
   readonly onglet = signal<'a_servir' | 'traitees'>('a_servir');
   readonly aServir = signal<DemandeMateriel[]>([]);
   readonly traitees = signal<DemandeMateriel[]>([]);
+  // Traitées : une page de demandes (jamais coupées), sur la période choisie (vide : les 7 derniers jours)
+  readonly tailleTraitees = 50;
+  readonly pageTraitees = signal(1);
+  readonly totalTraitees = signal(0); // demandes traitées de la période
+  readonly du = signal('');
+  readonly au = signal('');
+  private derniereRequete = 0; // une réponse plus ancienne que la dernière demande est ignorée
   readonly erreur = signal('');
   readonly aServirNombre = output<number>({ alias: 'aServir' }); // nombre de demandes à servir (badge de la page)
   // une demande = ses articles (même groupe), dans l'ordre du serveur
@@ -210,17 +237,48 @@ export class DemandesProduction implements OnInit, OnDestroy {
     }
   }
 
+  choisirPeriode(borne: 'du' | 'au', valeur: string): void {
+    (borne === 'du' ? this.du : this.au).set(valeur ?? '');
+    this.pageTraitees.set(1);
+    void this.charger();
+  }
+
+  effacerPeriode(): void {
+    this.du.set('');
+    this.au.set('');
+    this.pageTraitees.set(1);
+    void this.charger();
+  }
+
+  allerPage(page: number): void {
+    this.pageTraitees.set(page);
+    void this.charger();
+  }
+
   async charger(): Promise<void> {
+    const requete = ++this.derniereRequete;
+    const params: Record<string, string | number> = { page: this.pageTraitees(), taille: this.tailleTraitees };
+    if (this.du()) params['du'] = this.du();
+    if (this.au()) params['au'] = this.au();
     try {
       const [a, t] = await Promise.all([
         firstValueFrom(this.http.get<DemandeMateriel[]>('/api/mobile/demandes')),
-        firstValueFrom(this.http.get<DemandeMateriel[]>('/api/mobile/demandes/historique')),
+        firstValueFrom(this.http.get<{ lignes: DemandeMateriel[]; total: number; page: number; taille: number }>('/api/mobile/demandes/historique', { params })),
       ]);
+      if (requete !== this.derniereRequete) return;
+      // la page n'existe plus (moins de demandes qu'avant) : la dernière page
+      if (!t.lignes.length && t.page > 1 && t.total > 0) {
+        this.pageTraitees.set(Math.ceil(t.total / t.taille));
+        return this.charger();
+      }
       this.aServir.set(a);
       this.aServirNombre.emit(this.grouper(a).length);
-      this.traitees.set(t);
+      this.traitees.set(t.lignes);
+      this.totalTraitees.set(t.total);
+      this.pageTraitees.set(t.page);
       this.erreur.set('');
     } catch {
+      if (requete !== this.derniereRequete) return;
       this.erreur.set('Demandes de la production : chargement impossible (serveur injoignable).');
     }
   }

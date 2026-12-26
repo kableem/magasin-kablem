@@ -13,7 +13,8 @@
 //   Magasin (administrateur, chef de magasin, magasinier) :
 //     GET  /                    demandes en attente et en préparation, les plus anciennes d'abord (avec le disponible) ;
 //                               une demande se gère par article : chacun a son matricule (qui le prépare, l'a sorti ou refusé)
-//     GET  /historique          demandes traitées des 7 derniers jours (web)
+//     GET  /historique          demandes traitées des 7 derniers jours (web) ;
+//                               ?page=1&taille=50&du=&au= : une page de demandes, sur la période choisie (tout l'historique)
 //     GET  /nombre              demandes en attente : nombre et liste légère (badge, notifications web et mobile)
 //     POST /:id/refuser         { motif }
 const crypto = require('crypto');
@@ -228,12 +229,16 @@ router.post('/:id/annuler', filiste, async (req, res, next) => {
 router.get('/', magasin, async (req, res, next) => {
   try {
     await synchroniser();
-    const [lignes] = await db.query(
-      `${SELECT} WHERE d.statut IN ('en_attente', 'en_preparation')
-         OR (d.statut IN ('servie', 'refusee') AND d.groupe IN (
-           SELECT g FROM (SELECT DISTINCT groupe AS g FROM demandes_materiel WHERE groupe IS NOT NULL AND statut IN ('en_attente', 'en_preparation')) AS ouvertes))
-       ORDER BY ${ORDRE_A_SERVIR}`
+    // les articles à montrer, lus par les index (statut, groupe) : la page reste rapide quand l'historique grandit
+    const [ouverts] = await db.query(
+      `SELECT id FROM demandes_materiel WHERE statut IN ('en_attente', 'en_preparation')
+       UNION
+       SELECT id FROM demandes_materiel WHERE statut IN ('servie', 'refusee') AND groupe IN (
+         SELECT g FROM (SELECT DISTINCT groupe AS g FROM demandes_materiel WHERE groupe IS NOT NULL AND statut IN ('en_attente', 'en_preparation')) AS ouvertes)`
     );
+    const [lignes] = ouverts.length
+      ? await db.query(`${SELECT} WHERE d.id IN (?) ORDER BY ${ORDRE_A_SERVIR}`, [ouverts.map((o) => o.id)])
+      : [[]];
     const stock = await disponibleParReference();
     // famille de chaque article : le magasinier ne voit que son produit (bobines, cosses ou connecteurs)
     const familles = await famillesDe([...new Set(lignes.map((d) => String(d.reference).toUpperCase()))], stock);
@@ -245,13 +250,44 @@ router.get('/', magasin, async (req, res, next) => {
 });
 
 // GET /historique : demandes traitées des 7 derniers jours (servies, refusées, annulées), les plus récentes d'abord (web)
+// Avec ?page= : une page de demandes (tous leurs articles traités, une demande n'est jamais coupée entre deux pages),
+// sur la période du/au (sans dates : les 7 derniers jours) → { lignes, total (demandes), page, taille }
+const JOUR = /^\d{4}-\d{2}-\d{2}$/;
+const GROUPE = "COALESCE(d.groupe, CONCAT('d', d.id))";
 router.get('/historique', magasin, async (req, res, next) => {
   try {
     await synchroniser();
-    const [lignes] = await db.query(
-      `${SELECT} WHERE d.statut IN ('servie', 'refusee', 'annulee') AND d.date_demande >= NOW() - INTERVAL 7 DAY ORDER BY d.date_demande DESC, d.id DESC LIMIT 200`
+    if (req.query.page === undefined) {
+      const [lignes] = await db.query(
+        `${SELECT} WHERE d.statut IN ('servie', 'refusee', 'annulee') AND d.date_demande >= NOW() - INTERVAL 7 DAY ORDER BY d.date_demande DESC, d.id DESC LIMIT 200`
+      );
+      return res.json(lignes);
+    }
+    const conditions = ["d.statut IN ('servie', 'refusee', 'annulee')"];
+    const valeurs = [];
+    const du = JOUR.test(String(req.query.du ?? '')) ? String(req.query.du) : '';
+    const au = JOUR.test(String(req.query.au ?? '')) ? String(req.query.au) : '';
+    if (!du && !au) conditions.push('d.date_demande >= NOW() - INTERVAL 7 DAY');
+    if (du) {
+      conditions.push('d.date_demande >= ?');
+      valeurs.push(du);
+    }
+    if (au) {
+      conditions.push('d.date_demande < DATE_ADD(?, INTERVAL 1 DAY)');
+      valeurs.push(au);
+    }
+    const ou = conditions.join(' AND ');
+    const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
+    const taille = Math.min(200, Math.max(1, Math.floor(Number(req.query.taille)) || 50));
+    const [[{ total }]] = await db.query(`SELECT COUNT(DISTINCT ${GROUPE}) AS total FROM demandes_materiel d WHERE ${ou}`, valeurs);
+    const [groupes] = await db.query(
+      `SELECT ${GROUPE} AS g FROM demandes_materiel d WHERE ${ou} GROUP BY g ORDER BY MAX(d.date_demande) DESC, MAX(d.id) DESC LIMIT ? OFFSET ?`,
+      [...valeurs, taille, (page - 1) * taille]
     );
-    res.json(lignes);
+    const [lignes] = groupes.length
+      ? await db.query(`${SELECT} WHERE ${ou} AND ${GROUPE} IN (?) ORDER BY d.date_demande DESC, d.id DESC`, [...valeurs, groupes.map((x) => x.g)])
+      : [[]];
+    res.json({ lignes, total: Number(total), page, taille });
   } catch (err) { next(err); }
 });
 

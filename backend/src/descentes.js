@@ -51,12 +51,13 @@ async function cossesRestantes(connexion, cartonId) {
   return cosses.map((x) => ({ ...x, colis: Number(String(x.ticket).split('|').pop()) }));
 }
 
-// Places déjà promises à des cosses qui attendent d'être descendues (comptées comme occupées)
+// Places déjà promises à des cosses qui attendent d'être descendues (comptées comme occupées) ; descente fermée par
+// « Vider tout le stock » : ses places ne sont plus promises
 async function placesPromises(connexion) {
   const [lignes] = await connexion.query(
     `SELECT -(2000000 + d.id) AS id, d.reception_id, d.reference, d.lot, r.type, r.taille_bobine, r.type_cosse, 1 AS quantite, d.emplacement
-     FROM descentes_carton_cosses d JOIN receptions r ON r.id = d.reception_id
-     WHERE d.pose_le IS NULL AND d.emplacement IS NOT NULL`
+     FROM descentes_carton_cosses d JOIN receptions r ON r.id = d.reception_id JOIN descentes_carton dc ON dc.id = d.descente_id
+     WHERE d.pose_le IS NULL AND d.emplacement IS NOT NULL AND dc.statut = 'en_cours'`
   );
   return lignes.map((l) => ({ ...l, quantite: 1, reserve: true }));
 }

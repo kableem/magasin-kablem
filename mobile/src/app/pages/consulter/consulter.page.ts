@@ -270,7 +270,8 @@ export class ConsulterPage implements OnInit {
     return (
       {
         bon_emplacement: 'bien rangé', faux_emplacement: 'faux emplacement', prelevement_ok: 'prélevé', sortie_terminee: 'prélevé (sortie terminée)',
-        mauvais_produit: 'mauvais produit', deja_traite: 'déjà traité', inconnu: 'inconnu',
+        mauvais_produit: 'mauvais produit', deja_traite: 'déjà traité', inconnu: 'inconnu', carton_ouvert: 'carton ouvert (sachets)',
+        sachet_compte: 'sachet compté', carton_compte: 'ticket du carton créé',
       }[resultat] ?? resultat.replace(/_/g, ' ')
     );
   }

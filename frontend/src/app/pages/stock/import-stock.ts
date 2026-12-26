@@ -21,6 +21,7 @@ interface LigneImport {
   lot_accepte: boolean;
   nombre_verifie: boolean;
   retiree: boolean;
+  entame_saisi: boolean | null; // connecteur : « entamé » coché / décoché à la main (null : proposé par l'analyse)
   code: string | null;
   numero: string | null;
   famille: Famille | null;
@@ -31,6 +32,13 @@ interface LigneImport {
   etat: 'ok' | 'corriger' | 'ignoree';
   problemes: Probleme[];
   motif: string | null;
+  // connecteurs déjà entamés dans l'ancienne application : entames cartons de pieces_entame pièces (plein : pieces_normales)
+  entame_possible: boolean;
+  entame_suggere: boolean;
+  entame: boolean;
+  entames: number;
+  pieces_entame: number | null;
+  pieces_normales: number | null;
 }
 interface Resume {
   total: number;
@@ -38,12 +46,14 @@ interface Resume {
   corriger: number;
   ignorees: number;
   produits: number;
+  entames: number; // cartons de connecteurs entamés (nouveau ticket à imprimer)
   familles: Record<Famille, { lignes: number; produits: number; emplacements: number }>;
 }
 // Référence à ajouter au catalogue depuis sa ligne
 interface EditionArticle { n: number | null; reference: string; famille: 'bobine' | 'cosse' | 'connecteur'; parPalette: number; typeCosse: TypeCosse; categorie: string }
 interface Analyse { feuille?: string; lignes: LigneImport[]; resume: Resume }
 
+type Filtre = 'tout' | 'corriger' | 'ok' | 'ignoree' | 'entame';
 const LIBELLES: Record<Famille, string> = { bobine: 'Bobines', bobine_wip: 'Bobines WIP', cosse: 'Cosses', carton_cosse: 'Cartons de cosses', connecteur: 'Connecteurs' };
 const MAX_AFFICHEES = 250;
 
@@ -62,7 +72,8 @@ const MAX_AFFICHEES = 250;
             <h2>Importer le stock (fichier Excel du magasin)</h2>
             <p>Feuille <b>GEST</b> : Codice, Punto presa, lotto, qta, stdpack, data. Nombre de produits = <b>qta ÷ stdpack</b> ; pièces de chaque produit = <b>stdpack</b> (comme la quantité du ticket vert).
               Bobines WIP : une bobine par ligne, qta = son <b>niveau</b> (1, 2 ou 3), pièces inconnues ; seule la <b>référence</b> compte (lot gardé tel quel, date illisible = date de l'import).
-              Familles importées : bobines, bobines WIP, cosses, cartons de cosses et connecteurs. <b>Tout le stock actuel est remplacé.</b></p>
+              Familles importées : bobines, bobines WIP, cosses, cartons de cosses et connecteurs. <b>Tout le stock actuel est remplacé.</b>
+              Connecteurs : le lot doit être celui du ticket ; un carton <b>entamé</b> (proposé quand il a moins de pièces que le carton habituel, ou le reste de qta ÷ stdpack) reçoit un nouveau ticket à imprimer dans « Tickets connecteurs ».</p>
           </div>
           <button type="button" class="icone-btn" (click)="fermer.emit()" aria-label="Fermer">
             <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
@@ -116,6 +127,7 @@ const MAX_AFFICHEES = 250;
                 <div class="compteur" [class.alerte]="r.corriger"><b>{{ nombre(r.corriger) }}</b><small>à corriger</small></div>
                 <div class="compteur"><b>{{ nombre(r.ignorees) }}</b><small>ignorées</small></div>
                 <div class="compteur"><b>{{ nombre(r.produits) }}</b><small>produits importés</small></div>
+                @if (r.entames) { <div class="compteur entames"><b>{{ nombre(r.entames) }}</b><small>cartons entamés (nouveau ticket)</small></div> }
               </div>
               <div class="outils">
                 <div class="filtres">
@@ -149,7 +161,9 @@ const MAX_AFFICHEES = 250;
                         <td>
                           @if (aProbleme(l, 'lot')) {
                             <div class="cellule-lot"><input class="mono" [ngModel]="l.lot" (change)="modifier(l, 'lot', $any($event.target).value)" />
-                            <button type="button" class="mini" (click)="modifier(l, 'lot_accepte', true)" title="Garder ce lot tel quel">Garder</button></div>
+                            @if (l.famille !== 'connecteur') {
+                              <button type="button" class="mini" (click)="modifier(l, 'lot_accepte', true)" title="Garder ce lot tel quel">Garder</button>
+                            }</div>
                           } @else { <span class="mono">{{ l.lot }}</span> }
                         </td>
                         <td class="droite mono">
@@ -178,6 +192,14 @@ const MAX_AFFICHEES = 250;
                                 <option [ngValue]="1">Niveau 1</option><option [ngValue]="2">Niveau 2</option><option [ngValue]="3">Niveau 3</option>
                               </select>
                             } @else if (l.niveau) { <span class="niveau-wip">Niveau {{ l.niveau }}</span> }
+                          } @else if (l.famille === 'connecteur' && l.entame_possible) {
+                            <!-- carton déjà entamé dans l'ancienne application : nouveau ticket à l'import -->
+                            @if (l.entame) {
+                              <span class="pcs-entame" title="Pièces restantes du carton entamé (carton plein : {{ nombre(l.pieces_normales ?? 0) }} pcs)">{{ texteEntame(l) }}</span>
+                            } @else if (l.pieces) { <span title="Pièces de chaque produit">{{ nombre(l.pieces) }} pcs</span> }
+                            <label class="coche-entame" [class.propose]="l.entame_suggere" [attr.title]="l.entame_suggere ? 'Proposé : moins de pièces que le carton habituel de cette référence' : 'Carton déjà entamé (sachets sortis)'">
+                              <input type="checkbox" [checked]="l.entame" (change)="modifier(l, 'entame_saisi', $any($event.target).checked)" /> entamé
+                            </label>
                           } @else if (l.pieces) {
                             <span title="Pièces de chaque produit">{{ nombre(l.pieces) }} pcs</span>
                           } @else if (l.nombre) { <span class="gris" title="qta ne fait pas nombre × stdpack : pièces inconnues">—</span> }
@@ -373,7 +395,8 @@ const MAX_AFFICHEES = 250;
     .famille[data-famille='carton_cosse'] { border-left-color: #c77d12; }
     .famille[data-famille='connecteur'] { border-left-color: #0f7a6b; }
     .erreur { margin: 0; padding: 10px 14px; color: #b81818; background: #fde8e8; border-radius: 10px; font-size: 13.5px; }
-    .compteurs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .compteurs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+    .compteur.entames b { color: #6941c6; }
     .compteur { padding: 8px 14px; background: #f4f6fb; border-radius: 12px; }
     .compteur b { display: block; font-size: 21px; color: var(--nuit); }
     .compteur small { font-size: 12px; color: var(--gris); }
@@ -389,7 +412,7 @@ const MAX_AFFICHEES = 250;
     .table-import { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--bord); border-radius: 12px; }
     .table-import table { width: 100%; min-width: 1140px; table-layout: fixed; font-size: 12.5px; }
     .c-n { width: 48px; } .c-punto { width: 120px; } .c-fam { width: 115px; } .c-lot { width: 22%; }
-    .c-qta { width: 190px; } .c-nb { width: 76px; } .c-pc { width: 120px; } .c-date { width: 145px; } .c-act { width: 96px; }
+    .c-qta { width: 190px; } .c-nb { width: 76px; } .c-pc { width: 150px; } .c-date { width: 145px; } .c-act { width: 96px; }
     .table-import td { overflow-wrap: anywhere; }
     .cellule-lot { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
     .cellule-lot .mini { margin-left: 0; }
@@ -408,6 +431,9 @@ const MAX_AFFICHEES = 250;
     .table-import select.niveau { width: 100%; height: 30px; border: 1px solid #e3a3a3; border-radius: 8px; }
     .niveau-wip { padding: 2px 9px; font-size: 12px; font-weight: 700; color: #6a3fb5; background: #f1ebfb; border-radius: 999px; white-space: nowrap; }
     .gris { color: var(--gris); }
+    .pcs-entame { display: block; font-weight: 700; color: #6941c6; }
+    .coche-entame { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--gris); white-space: nowrap; cursor: pointer; }
+    .coche-entame.propose { font-weight: 700; color: #6941c6; }
     .controle { white-space: normal; }
     .table-import .ok { margin-right: 6px; color: #0f7a43; font-weight: 800; }
     .controle .ko { display: block; color: #b81818; font-weight: 600; line-height: 1.4; }
@@ -460,6 +486,7 @@ export class ImportStock {
     { valeur: 'ok' as const, libelle: 'Prêtes' },
     { valeur: 'ignoree' as const, libelle: 'Ignorées' },
     { valeur: 'tout' as const, libelle: 'Toutes' },
+    { valeur: 'entame' as const, libelle: 'Entamés' },
   ];
 
   readonly lecture = signal(false);
@@ -469,7 +496,7 @@ export class ImportStock {
   readonly erreur = signal('');
   readonly lignes = signal<LigneImport[]>([]);
   readonly resume = signal<Resume | null>(null);
-  readonly filtre = signal<'tout' | 'corriger' | 'ok' | 'ignoree'>('corriger');
+  readonly filtre = signal<Filtre>('corriger');
   readonly recherche = signal('');
   readonly confirmation = signal(false);
   readonly categorie = signal<Famille | null>(null); // null : tout le fichier (remplace tout le stock)
@@ -492,14 +519,25 @@ export class ImportStock {
     const f = this.filtre();
     const q = this.recherche().trim().toUpperCase();
     const c = this.categorie();
-    return this.lignes().filter((l) => (f === 'tout' || l.etat === f) && (!c || l.famille === c)
+    return this.lignes().filter((l) => this.dansFiltre(l, f) && (!c || l.famille === c)
       && (!q || [l.reference, l.punto, l.numero ?? '', l.lot, l.id].some((v) => v.toUpperCase().includes(q))));
   });
   readonly affichees = computed(() => this.filtrees().slice(0, MAX_AFFICHEES));
 
-  compte(f: 'tout' | 'corriger' | 'ok' | 'ignoree'): number {
+  compte(f: Filtre): number {
     const c = this.categorie();
-    return this.lignes().filter((l) => (f === 'tout' || l.etat === f) && (!c || l.famille === c)).length;
+    return this.lignes().filter((l) => this.dansFiltre(l, f) && (!c || l.famille === c)).length;
+  }
+
+  // « Entamés » : les connecteurs qui auront un nouveau ticket (pour les vérifier d'un coup d'œil)
+  private dansFiltre(l: LigneImport, f: Filtre): boolean {
+    return f === 'tout' || (f === 'entame' ? l.entame && l.etat !== 'ignoree' : l.etat === f);
+  }
+
+  // « 6 × 500 pcs + 1 entamé · 450 pcs » ; « 1 entamé · 2 425 pcs »
+  texteEntame(l: LigneImport): string {
+    const pleins = (l.nombre ?? 0) - l.entames;
+    return `${pleins > 0 ? `${pleins} × ${this.nombre(l.pieces ?? 0)} pcs + ` : ''}${l.entames} entamé${l.entames > 1 ? 's' : ''} · ${this.nombre(l.pieces_entame ?? 0)} pcs`;
   }
 
   aCorrigerDe(f: Famille): number {
@@ -589,7 +627,7 @@ export class ImportStock {
     });
   }
 
-  modifier(l: LigneImport, champ: 'reference' | 'punto' | 'lot' | 'data' | 'nombre_saisi' | 'niveau_saisi' | 'lot_accepte' | 'nombre_verifie' | 'qta' | 'stdpack' | 'retiree', valeur: string | number | boolean): void {
+  modifier(l: LigneImport, champ: 'reference' | 'punto' | 'lot' | 'data' | 'nombre_saisi' | 'niveau_saisi' | 'lot_accepte' | 'nombre_verifie' | 'qta' | 'stdpack' | 'retiree' | 'entame_saisi', valeur: string | number | boolean): void {
     let v: unknown = valeur;
     if (champ === 'data' && typeof valeur === 'string') {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valeur);

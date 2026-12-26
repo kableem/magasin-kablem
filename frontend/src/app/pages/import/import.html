@@ -63,31 +63,31 @@
 <!-- Filtres -->
 <section class="carte barre">
   <div class="onglets">
-    <button type="button" [class.actif]="filtreStatut() === ''" (click)="filtreStatut.set('')">
+    <button type="button" [class.actif]="filtreStatut() === ''" (click)="choisirStatut('')">
       Tous <span>{{ compteurs().tous }}</span>
     </button>
-    <button type="button" [class.actif]="filtreStatut() === 'en_attente'" (click)="filtreStatut.set('en_attente')">
+    <button type="button" [class.actif]="filtreStatut() === 'en_attente'" (click)="choisirStatut('en_attente')">
       En attente <span>{{ compteurs().en_attente }}</span>
     </button>
-    <button type="button" [class.actif]="filtreStatut() === 'ajoute'" (click)="filtreStatut.set('ajoute')">
+    <button type="button" [class.actif]="filtreStatut() === 'ajoute'" (click)="choisirStatut('ajoute')">
       Validés <span>{{ compteurs().ajoute }}</span>
     </button>
   </div>
-  <span class="resultat">{{ filtres().length }} import(s) affiché(s)</span>
+  <span class="resultat">{{ totalImports() }} import(s) trouvé(s)</span>
 
   <!-- Recherche : tous les filtres se combinent -->
   <div class="filtres">
     <label>
       Référence
-      <input placeholder="ex. F0411" [ngModel]="filtreReference()" (ngModelChange)="filtreReference.set($event)" autocomplete="off" />
+      <input placeholder="ex. F0411" [ngModel]="filtreReference()" (ngModelChange)="filtreReference.set($event); filtrer()" autocomplete="off" />
     </label>
     <label>
       Lot
-      <input placeholder="ex. 202613252" inputmode="numeric" [ngModel]="filtreLot()" (ngModelChange)="filtreLot.set($event)" autocomplete="off" />
+      <input placeholder="ex. 202613252" inputmode="numeric" [ngModel]="filtreLot()" (ngModelChange)="filtreLot.set($event); filtrer()" autocomplete="off" />
     </label>
     <label>
       Type de produit
-      <select [ngModel]="filtreType()" (ngModelChange)="filtreType.set($event)">
+      <select [ngModel]="filtreType()" (ngModelChange)="filtreType.set($event); filtrer()">
         <option value="">Tous les types</option>
         @for (t of types; track t.valeur) {
           <option [value]="t.valeur">{{ t.libelle }}</option>
@@ -96,11 +96,11 @@
     </label>
     <label>
       Import du
-      <input type="date" [max]="dateAu() || null" [ngModel]="dateDu()" (ngModelChange)="dateDu.set($event ?? '')" />
+      <input type="date" [max]="dateAu() || null" [ngModel]="dateDu()" (ngModelChange)="dateDu.set($event ?? ''); filtrer()" />
     </label>
     <label>
       au
-      <input type="date" [min]="dateDu() || null" [ngModel]="dateAu()" (ngModelChange)="dateAu.set($event ?? '')" />
+      <input type="date" [min]="dateDu() || null" [ngModel]="dateAu()" (ngModelChange)="dateAu.set($event ?? ''); filtrer()" />
     </label>
     <button type="button" class="btn btn-secondaire effacer" [disabled]="!nbFiltresActifs()" (click)="effacerFiltres()">
       <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
@@ -113,7 +113,8 @@
   <p class="erreur">{{ erreurListe() }}</p>
 }
 
-<!-- Liste des imports, du plus récent au plus ancien -->
+<!-- Liste des imports, du plus récent au plus ancien (20 par page) -->
+<app-pagination [page]="page()" [taille]="taille" [total]="totalImports()" (aller)="allerPage($event)" />
 @for (i of filtres(); track i.id) {
   <article class="import" [attr.data-statut]="i.statut" [class.ouvert]="estOuvert(i)">
     <div class="ligne-entete">
@@ -716,13 +717,14 @@
   <p class="vide">
     @if (chargement()) {
       Chargement…
-    } @else if (imports().length) {
+    } @else if (compteurs().tous) {
       Aucun import ne correspond.
     } @else {
       Aucun import. Cliquez sur « Nouvel import » quand un arrivage arrive au magasin.
     }
   </p>
 }
+<app-pagination [page]="page()" [taille]="taille" [total]="totalImports()" (aller)="allerPage($event)" />
 
 <!-- Plan de rangement : proposé automatiquement, modifiable, puis ajout au stock -->
 @if (aConfirmer(); as i) {

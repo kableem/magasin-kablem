@@ -82,3 +82,4 @@
 .vues .nb { padding: 1px 9px; font-size: 12px; font-weight: 800; color: var(--nuit); background: #eef1f6; border-radius: 99px; }
 .vues button.actif .nb { color: var(--nuit); background: #fff; }
 .vues .nb.alerte, .vues button.actif .nb.alerte { color: #fff; background: var(--rouge); }
+.unite { margin-left: 4px; font-size: 12px; font-weight: 700; color: #1a5bb5; }

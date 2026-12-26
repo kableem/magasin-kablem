@@ -30,12 +30,13 @@ import { ToastService } from '../../services/toast';
 import { ImportManuel } from './import-manuel';
 import { ImportResume } from './import-resume';
 import { EmplPipe } from '../emplacements/empl.pipe';
+import { Pagination } from '../pagination/pagination';
 import { AuthService, peutGererMagasin } from '../../services/auth';
 import { EMPLACEMENTS_PAR_PROXIMITE, RANG_PROXIMITE, codeDuNumero, estTampon, nomEmplacement, placesTampon, typeEmplacement, accepteFamille } from '../emplacements/plan-magasin';
 
 @Component({
   selector: 'app-import',
-  imports: [FormsModule, DatePipe, ImportManuel, ImportResume, EmplPipe],
+  imports: [FormsModule, DatePipe, ImportManuel, ImportResume, EmplPipe, Pagination],
   templateUrl: './import.html',
   styleUrl: './import.css',
 })
@@ -65,9 +66,15 @@ export class Import implements OnInit, OnDestroy {
   readonly libelle = libelleProduit;
   readonly nombre = formatNombre;
 
+  // Une page de 20 imports, filtrée par le serveur : tout l'historique reste consultable, page après page
   imports = signal<ImportArrivage[]>([]);
   chargement = signal(true);
   erreurListe = signal('');
+  readonly taille = 20;
+  readonly page = signal(1);
+  readonly totalImports = signal(0); // imports qui correspondent aux filtres
+  private attenteFiltres: ReturnType<typeof setTimeout> | undefined;
+  private derniereRequete = 0; // une réponse plus ancienne que la dernière demande est ignorée
 
   filtreStatut = signal<StatutImport | ''>('');
   // Filtres de recherche, combinables
@@ -138,28 +145,12 @@ export class Import implements OnInit, OnDestroy {
       ).length
   );
 
-  // Un import est affiché si sa date est dans la période et s'il contient
-  // au moins un produit qui correspond à tous les filtres produit
-  readonly filtres = computed(() => {
-    const statut = this.filtreStatut();
-    const du = this.dateDu();
-    const au = this.dateAu();
-    return this.imports().filter((i) => {
-      const jour = i.date_creation.slice(0, 10);
-      return (
-        (!statut || i.statut === statut) &&
-        (!du || jour >= du) &&
-        (!au || jour <= au) &&
-        (!this.filtreProduitActif() || i.produits.some((p) => this.correspond(p)) || (i.pieces?.references ?? []).some((r) => this.correspondReference(r)))
-      );
-    });
-  });
+  // Imports affichés : la page renvoyée par le serveur, qui applique les filtres (mêmes règles qu'avant : un import est
+  // affiché si sa date est dans la période et s'il contient au moins un produit qui correspond à tous les filtres produit)
+  readonly filtres = computed(() => this.imports());
 
-  readonly compteurs = computed(() => ({
-    tous: this.imports().length,
-    en_attente: this.imports().filter((i) => i.statut === 'en_attente').length,
-    ajoute: this.imports().filter((i) => i.statut === 'ajoute').length,
-  }));
+  // compteurs de tous les imports (onglets Tous, En attente, Validés)
+  readonly compteurs = signal({ tous: 0, en_attente: 0, ajoute: 0 });
 
   // La page suit le travail du mobile presque en direct (scans de réception)
   private minuterie: ReturnType<typeof setInterval> | undefined;
@@ -512,6 +503,25 @@ export class Import implements OnInit, OnDestroy {
     this.filtreType.set('');
     this.dateDu.set('');
     this.dateAu.set('');
+    this.filtrer();
+  }
+
+  // Un filtre change : la 1re page est rechargée (après une courte pause pendant la saisie)
+  filtrer(): void {
+    this.page.set(1);
+    clearTimeout(this.attenteFiltres);
+    this.attenteFiltres = setTimeout(() => this.charger(), 300);
+  }
+
+  choisirStatut(statut: StatutImport | ''): void {
+    this.filtreStatut.set(statut);
+    this.page.set(1);
+    this.charger();
+  }
+
+  allerPage(page: number): void {
+    this.page.set(page);
+    this.charger();
   }
 
   // ---------- Import en attente ----------
@@ -698,9 +708,26 @@ export class Import implements OnInit, OnDestroy {
 
   // ---------- Utilitaires ----------
   // discret = rafraîchissement automatique (mobile) : pas d'erreur affichée, dépliage conservé
+  // La page affichée, avec les filtres du moment
   private charger(discret = false): void {
-    this.service.getImports().subscribe({
-      next: (data) => {
+    clearTimeout(this.attenteFiltres);
+    const requete = ++this.derniereRequete;
+    const filtres = {
+      statut: this.filtreStatut(), reference: this.filtreReference().trim(), lot: this.filtreLot().trim(), type: this.filtreType(),
+      du: this.dateDu(), au: this.dateAu(),
+    };
+    this.service.getImportsPage(filtres, this.page(), this.taille).subscribe({
+      next: (r) => {
+        if (requete !== this.derniereRequete) return;
+        // la page n'existe plus (moins d'imports qu'avant) : la dernière page
+        if (!r.lignes.length && r.page > 1 && r.total > 0) {
+          this.page.set(Math.ceil(r.total / r.taille));
+          return this.charger(discret);
+        }
+        const data = r.lignes;
+        this.page.set(r.page);
+        this.totalImports.set(r.total);
+        this.compteurs.set(r.compteurs);
         const connus = new Set(this.imports().map((i) => i.id));
         this.imports.set(data);
         this.chargement.set(false);
@@ -711,6 +738,7 @@ export class Import implements OnInit, OnDestroy {
         this.ouverts.set(ouverts);
       },
       error: () => {
+        if (requete !== this.derniereRequete) return;
         this.chargement.set(false);
         if (!discret) this.erreurListe.set('Impossible de charger les imports (API lancée ?)');
       },

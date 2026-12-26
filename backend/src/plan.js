@@ -28,9 +28,12 @@ const BLOCS = {
   H: { nbFacades: 1, emplacements: 23, niveauxCosses: [1, 2], niveauxAbsents: [3] },
 };
 const NIVEAUX = [0, 1, 2, 3, 4];
-// Niveaux d'un bloc : 0 à 4, ou 0 à 5 pour le bloc E (un niveau de plus) ; sans le niveau 2 pour le bloc A
-const niveauxDe = (bloc) =>
-  Array.from({ length: BLOCS[bloc].nbNiveaux ?? NIVEAUX.length }, (_, n) => n).filter((n) => !(BLOCS[bloc].niveauxAbsents ?? []).includes(n));
+// Niveaux d'un bloc : 0 à 4, ou 0 à 5 pour le bloc E (un niveau de plus) ; sans le niveau 2 pour le bloc A.
+// Calculés une seule fois (le plan ne change pas pendant que le serveur tourne) : lireCode les lit des milliers de fois.
+const NIVEAUX_DU_BLOC = new Map(Object.entries(BLOCS).map(([bloc, b]) => [
+  bloc, Array.from({ length: b.nbNiveaux ?? NIVEAUX.length }, (_, n) => n).filter((n) => !(b.niveauxAbsents ?? []).includes(n)),
+]));
+const niveauxDe = (bloc) => [...NIVEAUX_DU_BLOC.get(bloc)];
 
 // Allée d'accès : 0 = allée de la porte (D façade 1 et E façade 2), puis en s'éloignant
 const ALLEE = {
@@ -46,7 +49,7 @@ function lireCode(code) {
   if (!m) return null;
   const bloc = m[1];
   const niveau = Number(m[2]);
-  if (!niveauxDe(bloc).includes(niveau)) return null; // niveau 5 : bloc E seulement ; pas de niveau 2 dans le bloc A
+  if (!NIVEAUX_DU_BLOC.get(bloc).includes(niveau)) return null; // niveau 5 : bloc E seulement ; pas de niveau 2 dans le bloc A
   const numero = Number(m[3]);
   const { nbFacades, emplacements: n } = BLOCS[bloc];
   if (numero > nbFacades * n - 1) return null;
@@ -82,7 +85,13 @@ const EMPLACEMENTS_BLOQUES = new Map([
 // Type de produit rangé à cet emplacement : bobine, cosse (cosses séparées) ou connecteur ; 'bobine_wip' (bobines WIP P1,
 // niveau 0 des blocs E à G) ; 'carton_cosse' (palettes de cartons de cosses : niveau 1 des blocs A, B, C et F) ;
 // 'mixte' (niveaux 1, 2 et 4 des blocs G et H : cosses, cartons de cosses ou connecteurs) ; 'bloque' (on n'y pose rien) ; null : code inconnu
+// Le type de chaque emplacement est calculé une fois pour tout le plan (moteur de rangement : des milliers d'appels).
+let typesDuPlan = null; // code → type
 function typeEmplacement(code) {
+  typesDuPlan ??= new Map(TOUS.map((c) => [c, typeCalcule(c)]));
+  return typesDuPlan.get(code) ?? null; // code inconnu : null
+}
+function typeCalcule(code) {
   const e = lireCode(code);
   if (!e) return null;
   if (EMPLACEMENTS_BLOQUES.has(code)) return 'bloque';

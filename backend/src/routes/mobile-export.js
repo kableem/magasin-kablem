@@ -9,6 +9,12 @@
 //      (exports + export_details), les produits quittent le stock et les places sont libérées.
 //      Si le stock a changé entre-temps (sortie faite depuis le web), rien ne sort.
 //
+// Connecteurs servis par sachet (migration 062) : à la préparation, le magasinier choisit « Carton » (comme avant) ou
+// « Sachet » (mode: 'sachet', la quantité compte en sachets). Sachet : emplacement + ticket du carton (POST /:id/scan,
+// FIFO, un carton déjà entamé du même lot d'abord), puis ticket du sachet pris (POST /:id/sachet). Le carton reste au
+// stock avec quantité − pièces du sachet ; son nouveau ticket s'imprime depuis la page « Tickets connecteurs » du web ; vide, il quitte
+// le stock à la fin de la sortie. POST /:id/changer-carton : le carton ouvert n'est pas le bon (aucun sachet pris).
+//
 // Administrateur seulement : le FIFO est proposé, mais il peut prendre un autre lot ou un autre emplacement
 // de la même référence. Le produit scanné remplace autant de produits du parcours FIFO (les plus récents
 // d'abord) ; la prise et la sortie sont marquées « hors FIFO ». Les autres rôles gardent le FIFO imposé.
@@ -28,6 +34,7 @@ const { outils } = require('./mobile');
 const { expirerPreparations, retirerReserves } = require('../reservations');
 const D = require('../descentes');
 const Demandes = require('./mobile-demandes');
+const CE = require('../cartons-entames');
 
 const { enregistrer, operation, UUID } = outils;
 const router = express.Router();
@@ -44,7 +51,7 @@ const stockDisponible = async (connexion) =>
 // Préparation et ses prélèvements, pour le téléphone
 async function chargerPreparation(connexion, id, verrou = false) {
   const [[p]] = await connexion.query(
-    `SELECT id, uuid, reference, quantite, destination, statut, motif_fin, export_id, utilisateur_id,
+    `SELECT id, uuid, reference, quantite, destination, mode, carton_ouvert, statut, motif_fin, export_id, utilisateur_id,
             DATE_FORMAT(date_creation, '%Y-%m-%dT%H:%i:%s') AS date_creation
      FROM preparations_export WHERE id = ? ${verrou ? 'FOR UPDATE' : ''}`,
     [id]
@@ -52,7 +59,7 @@ async function chargerPreparation(connexion, id, verrou = false) {
   if (!p) return null;
   const [lignes] = await connexion.query(
     `SELECT id, ordre, placement_id, reception_id, lot, DATE_FORMAT(date_reception, '%Y-%m-%dT%H:%i:%s') AS date_reception,
-            emplacement, quantite, preleves, valide, hors_fifo
+            emplacement, quantite, preleves, valide, hors_fifo, carton_entame_id
      FROM preparation_lignes WHERE preparation_id = ? ORDER BY ordre ${verrou ? 'FOR UPDATE' : ''}`,
     [id]
   );
@@ -72,8 +79,40 @@ async function chargerPreparation(connexion, id, verrou = false) {
     const prendre = wip && !l.valide ? niveauxAPrendre(bobines.get(l.reception_id), l.emplacement, l.quantite, l.preleves ?? 0) : null;
     return { ...l, valide: !!l.valide, hors_fifo: !!l.hors_fifo, wip, niveau_wip: wip ? niveaux.get(l.reception_id) ?? null : null, niveau_a_prendre: prendre, pieces: pc?.pieces ?? null, pieces_approx: pc?.approx ?? false };
   });
+  // Mode sachet : le carton de chaque prélèvement, le carton ouvert, les sachets déjà pris
+  let sachet = {};
+  if (p.mode === 'sachet') {
+    const ids = [...new Set([...lignes.map((l) => l.carton_entame_id), p.carton_ouvert].filter(Boolean))];
+    const [cartons] = ids.length
+      ? await connexion.query(
+        `SELECT id, colis, lot, pieces, pieces_initiales, emplacement, statut, import_id, compte_le IS NOT NULL AS compte,
+                (compte_le IS NOT NULL OR import_id IS NOT NULL) AND pieces_imprimees IS NULL AS ticket_a_imprimer
+         FROM cartons_entames WHERE id IN (?)`, [ids])
+      : [[]];
+    const parId = new Map(cartons.map((c) => [c.id, c]));
+    // carton importé de l'ancienne base, ou aux sachets comptés : entamé même si ses pièces d'origine sont inconnues ; ticket_a_imprimer :
+    // nouveau ticket de l'application (import, sachets comptés) pas encore imprimé
+    const vue = (c) => (c ? {
+      colis: c.colis, lot: c.lot, pieces: c.pieces, pieces_initiales: c.pieces_initiales, emplacement: c.emplacement,
+      entame: c.pieces < c.pieces_initiales || !!c.import_id || !!c.compte, vide: c.statut === 'vide', ticket_a_imprimer: !!c.ticket_a_imprimer,
+    } : null);
+    for (const l of prelevements) {
+      l.carton = vue(parId.get(l.carton_entame_id));
+      if (l.carton) {
+        l.pieces = l.carton.pieces;
+        l.pieces_approx = false;
+      }
+    }
+    const [[s]] = await connexion.query(
+      'SELECT COUNT(*) AS n, CAST(COALESCE(SUM(pieces), 0) AS SIGNED) AS pieces FROM sachets_sortis WHERE preparation_id = ?', [id]
+    );
+    // carton sans ticket de l'application : sachets déjà comptés (ticket du carton pas encore créé)
+    const comptage = await CE.comptageEnCours(connexion, id);
+    sachet = { carton: vue(parId.get(p.carton_ouvert)), sachets_pris: Number(s.n), pieces_sorties: Number(s.pieces), comptage: comptage.sachets ? comptage : null };
+  }
   return {
     ...p,
+    ...sachet,
     type: info?.type ?? null,
     taille_bobine: info?.taille_bobine ?? null,
     lignes: prelevements,
@@ -86,8 +125,9 @@ const pourTelephone = (p) => p && {
   ...p,
   uuid: undefined,
   utilisateur_id: undefined,
+  carton_ouvert: undefined,
   // le lot sans le suffixe de l'étiquette : c'est lui qui compte pour le FIFO (« 202698008-1 » → « 202698008 »)
-  lignes: p.lignes.map(({ placement_id, reception_id, ...l }) => ({ ...l, lot: lotSansSuffixe(l.lot) })),
+  lignes: p.lignes.map(({ placement_id, reception_id, carton_entame_id, ...l }) => ({ ...l, lot: lotSansSuffixe(l.lot) })),
 };
 
 function verifierProprietaire(p, utilisateur) {
@@ -95,6 +135,32 @@ function verifierProprietaire(p, utilisateur) {
   if (p.utilisateur_id !== utilisateur.id && !estGestionnaire(utilisateur)) {
     throw erreur(403, "Cette sortie est préparée par un autre magasinier");
   }
+}
+
+// Mode sachet : le carton à ouvrir. FIFO (le lot le plus ancien) ; dans ce lot, un carton déjà entamé et libre d'abord
+// (on le finit avant d'en ouvrir un autre). Renvoie { ligne, carton } (carton : null si un carton neuf) ou { erreur }.
+async function choisirCarton(connexion, disponible, reference) {
+  const sortie = calculerSortie(disponible, reference, 1);
+  if (sortie.erreur) return sortie;
+  const fifo = sortie.prelevements[0].ligne;
+  const lotsFifo = lotSansSuffixe(fifo.lot).split('/');
+  const memeRef = disponible.filter((l) => l.reference.toUpperCase() === reference);
+  for (const c of await CE.cartonsLibres(connexion, reference)) {
+    if (!lotsFifo.includes(c.lot)) continue;
+    const ligne = memeRef.find((l) => l.reception_id === c.reception_id && l.emplacement === c.emplacement)
+      ?? memeRef.find((l) => l.reception_id === c.reception_id);
+    if (ligne) return { ligne, carton: c };
+  }
+  return { ligne: fifo, carton: null };
+}
+
+// Mode sachet : un carton réservé pour la sortie (un colis de sa ligne de stock)
+async function ajouterCarton(connexion, preparationId, ordre, { ligne, carton }) {
+  await connexion.query(
+    `INSERT INTO preparation_lignes (preparation_id, ordre, placement_id, reception_id, lot, date_reception, emplacement, quantite, carton_entame_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    [preparationId, ordre, ligne.id, ligne.reception_id, ligne.lot, ligne.date_reception.replace('T', ' '), ligne.emplacement, carton?.id ?? null]
+  );
 }
 
 // GET /api/mobile/export/references?q=F04 : références en stock (disponibles pour une sortie) qui contiennent le
@@ -118,7 +184,8 @@ router.get('/references', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/mobile/export/preparer  { uuid, reference, quantite, destination, demande_id? }
+// POST /api/mobile/export/preparer  { uuid, reference, quantite, destination, demande_id?, mode? }
+// mode : 'carton' (par défaut) ou 'sachet' (connecteurs seulement : la quantité compte en sachets)
 // demande_id : sortie pour une demande du filiste (migration 048) : la demande passe « en préparation »
 router.post('/preparer', async (req, res, next) => {
   const uuid = String(req.body?.uuid ?? '');
@@ -126,6 +193,7 @@ router.post('/preparer', async (req, res, next) => {
   const demande = lireDemande(req.body || {});
   if (demande.erreur) return res.status(400).json({ message: demande.erreur });
   const destination = String(req.body.destination || '').trim().toUpperCase();
+  const mode = req.body.mode === 'sachet' ? 'sachet' : 'carton';
   if (!DESTINATIONS.includes(destination)) {
     return res.status(400).json({ message: `La destination est obligatoire : ${DESTINATIONS.join(', ')}` });
   }
@@ -173,7 +241,16 @@ router.post('/preparer', async (req, res, next) => {
     }
 
     const disponible = await stockDisponible(connexion);
-    const sortie = calculerSortie(disponible, demande.reference, demande.quantite);
+    if (mode === 'sachet') {
+      const type = disponible.find((l) => l.reference.toUpperCase() === demande.reference)?.type;
+      if (type && type !== 'connecteur') {
+        await connexion.rollback();
+        return res.status(400).json({ message: `La sortie par sachet n'existe que pour les connecteurs : ${demande.reference} n'est pas un connecteur.` });
+      }
+    }
+    const sortie = mode === 'sachet'
+      ? await choisirCarton(connexion, disponible, demande.reference)
+      : calculerSortie(disponible, demande.reference, demande.quantite);
     if (sortie.erreur) {
       const reel = horsNonConformes(await lignesEnStock(connexion)).filter((l) => l.reference.toUpperCase() === demande.reference)
         .reduce((t, l) => t + l.quantite, 0);
@@ -186,11 +263,12 @@ router.post('/preparer', async (req, res, next) => {
     }
 
     const [p] = await connexion.query(
-      'INSERT INTO preparations_export (uuid, reference, quantite, destination, utilisateur_id) VALUES (?, ?, ?, ?, ?)',
-      [uuid, demande.reference, demande.quantite, destination, req.utilisateur.id]
+      'INSERT INTO preparations_export (uuid, reference, quantite, destination, mode, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?)',
+      [uuid, demande.reference, demande.quantite, destination, mode, req.utilisateur.id]
     );
     let ordre = 0;
-    for (const { ligne, quantite } of sortie.prelevements) {
+    if (mode === 'sachet') await ajouterCarton(connexion, p.insertId, ++ordre, sortie);
+    for (const { ligne, quantite } of sortie.prelevements ?? []) {
       await connexion.query(
         `INSERT INTO preparation_lignes (preparation_id, ordre, placement_id, reception_id, lot, date_reception, emplacement, quantite)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -242,6 +320,8 @@ router.post('/:id/annuler', async (req, res, next) => {
     );
     // Sortie urgente : le colis posé reste au stock à son emplacement
     await db.query("UPDATE sorties_urgentes SET statut = 'annulee' WHERE preparation_id = ? AND statut = 'posee'", [p.id]);
+    // Sortie par sachet : les sachets scannés retournent dans leur carton
+    if (p.mode === 'sachet') await CE.remettreSachets(db, [p.id]);
     res.json(pourTelephone(await chargerPreparation(db, p.id)));
   } catch (err) { next(err); }
 });
@@ -365,6 +445,8 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
   if (!ticket) {
     return repondre('ticket_illisible', { ...donneesScan, message: messageIllisible(req.body.qr) });
   }
+  // Sortie par sachet : ce scan est celui du ticket du carton (le sachet vient ensuite : POST /:id/sachet)
+  if (p.mode === 'sachet') return ouvrirCarton(connexion, req, p, lireTicket(req.body.qr) ?? ticket, scanne, repondre, donneesScan);
 
   // Règle « WIP : référence seulement » : une bobine d'une place WIP P1 n'est contrôlée que par sa référence
   const memeProduit = (l) => ticket.reference === p.reference.toUpperCase() && (
@@ -380,6 +462,14 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
     );
     if (pris) {
       return repondre('deja_traite', { ...donneesScan, message: `Le colis n° ${ticket.colis} est déjà pris pour cette sortie : prenez un autre colis.` });
+    }
+    // Carton de connecteurs entamé (sachets sortis) : il sort avec ses pièces restantes, sauf s'il sert à une sortie par sachet
+    const entame = await CE.cartonEntame(connexion, ticket.cle);
+    if (entame) {
+      if (await CE.priseParUneAutreSortie(connexion, entame.id, p.id)) {
+        return repondre('deja_traite', { ...donneesScan, message: `Le carton n° ${ticket.colis} est ouvert par une sortie par sachet en cours : prenez un autre carton.` });
+      }
+      base.pieces = entame.pieces;
     }
   }
   const ici = restants().filter((l) => l.emplacement === scanne);
@@ -425,6 +515,8 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
       "SELECT ticket, reference, lot, emplacement_scanne AS emplacement FROM controles_mobile WHERE preparation_id = ? AND controle = 'export' AND resultat = 'prelevement_ok' AND ticket IS NOT NULL",
       [p.id]
     );
+    // cartons de connecteurs entamés sortis entiers : ils ne sont plus au stock
+    await CE.cartonsSortis(connexion, [...prises.map((x) => x.ticket), ticket.cle]);
     // cosses prises dans un carton de la session « Gestion de stock » (tickets pas lus) : leur vrai ticket est noté
     await D.attribuerTickets(connexion, [...prises, { ticket: ticket.cle, reference: ticket.reference, lot: ticket.lot, emplacement: scanne }]);
     const idsDescentes = await D.creerDescentes(connexion, {
@@ -554,5 +646,413 @@ router.post('/:id/scan', operation('export', async (connexion, req) => {
 
   return terminer(double);
 }));
+
+// ---------- Connecteurs servis par sachet (migration 062) ----------
+
+// 1er temps : le ticket du carton à ouvrir (bon emplacement, lot FIFO, carton déjà entamé d'abord). Le carton est noté
+// ouvert pour la sortie : le scan suivant est celui du sachet pris (POST /:id/sachet).
+async function ouvrirCarton(connexion, req, p, ticket, scanne, repondre, donneesScan) {
+  const refus = (resultat, message) => repondre(resultat, { ...donneesScan, message });
+  const ligne = p.lignes.find((l) => !l.valide);
+  if (!ligne) return refus('preparation_close', 'Plus rien à prendre pour cette sortie.');
+  const ouvert = await CE.parId(connexion, p.carton_ouvert);
+  if (ouvert) return refus('deja_traite', `Le carton n° ${ouvert.colis} est déjà ouvert : scannez le ticket du sachet pris (ou « Changer de carton »).`);
+  const enCompte = await CE.comptageEnCours(connexion, p.id);
+  if (enCompte.sachets) {
+    return refus('deja_traite', `Comptage du carton en cours (${enCompte.sachets} sachet(s)) : touchez « Créer le ticket du carton », ou « Annuler le comptage ».`);
+  }
+  if (!ticket.cle) {
+    return refus('ticket_illisible', 'Scannez le ticket du carton, avec son n° de colis (référence ; quantité ; colis ; lot ; suffixe). Pas de ticket de carton de l\'application : touchez « Pas de ticket de carton » et scannez tous les sachets du carton.');
+  }
+  if (ticket.reference !== p.reference.toUpperCase()) return refus('mauvais_produit', `Mauvais produit : ${ticket.reference} au lieu de ${p.reference}.`);
+  if (ligne.emplacement !== scanne) {
+    return refus('faux_emplacement', `Ce n'est pas le bon emplacement : le carton à ouvrir est en ${code(ligne.emplacement)}, pas en ${code(scanne)}.`);
+  }
+  const lot = lotSansSuffixe(ligne.lot);
+  if (!lot.split('/').includes(ticket.lot)) {
+    return refus('mauvais_produit', `FIFO : le lot ${ticket.lot} n'est pas celui à sortir. En ${code(scanne)}, ouvrez un carton du lot ${lot} (le plus ancien).`);
+  }
+  let carton = await CE.cartonEntame(connexion, ticket.cle, true);
+  if (!carton && (await CE.cartonVide(connexion, ticket.cle))) {
+    return refus('deja_traite', `Le carton n° ${ticket.colis} est vide : tous ses sachets sont sortis. Prenez un autre carton.`);
+  }
+  // carton entamé prévu pour ce prélèvement : on le finit avant d'en ouvrir un autre (administrateur : libre)
+  if (ligne.carton_entame_id && carton?.id !== ligne.carton_entame_id && !estAdmin(req.utilisateur)) {
+    const prevu = await CE.parId(connexion, ligne.carton_entame_id);
+    if (prevu?.statut === 'en_stock') {
+      // carton entamé de l'ancienne base, ou aux sachets comptés : il n'est reconnu qu'à son nouveau ticket (page « Tickets connecteurs » du web)
+      const aImprimer = (prevu.import_id || prevu.compte_le) && prevu.pieces_imprimees === null;
+      const sansTicket = aImprimer
+        ? ` Son nouveau ticket n'est pas encore imprimé : imprimez-le (page « Tickets connecteurs » du web), collez-le sur le carton et scannez-le. Ou « Pas de ticket de carton » : comptez ses sachets.`
+        : ' Il n\'a pas de ticket de l\'application ? « Pas de ticket de carton » : comptez ses sachets.';
+      return refus('mauvais_produit', `Finissez d'abord le carton entamé n° ${prevu.colis} (lot ${prevu.lot}, ${prevu.pieces} pièces restantes) en ${code(prevu.emplacement ?? ligne.emplacement)} avant d'en ouvrir un autre.${sansTicket}`);
+    }
+  }
+  if (carton) {
+    const autre = await CE.priseParUneAutreSortie(connexion, carton.id, p.id);
+    if (autre) return refus('deja_traite', `Le carton n° ${ticket.colis} est ouvert par une autre sortie en cours (${autre.quantite} × ${autre.reference}) : prenez un autre carton.`);
+    if (carton.emplacement !== scanne) await connexion.query('UPDATE cartons_entames SET emplacement = ? WHERE id = ?', [scanne, carton.id]);
+  } else {
+    const pieces = piecesDuTicket(ticket);
+    if (!pieces) return refus('ticket_illisible', `Quantité du carton n° ${ticket.colis} illisible sur son ticket.`);
+    carton = await CE.ouvrir(connexion, { ticket, receptionId: ligne.reception_id, emplacement: scanne, pieces, utilisateurId: req.utilisateur.id });
+  }
+  await connexion.query('UPDATE preparations_export SET carton_ouvert = ? WHERE id = ?', [carton.id, p.id]);
+  await connexion.query('UPDATE preparation_lignes SET carton_entame_id = ? WHERE id = ?', [carton.id, ligne.id]);
+  const vue = await chargerPreparation(connexion, p.id, true);
+  return repondre('carton_ouvert', {
+    ...donneesScan, reception_id: ligne.reception_id, pieces: carton.pieces,
+    message: `Carton n° ${carton.colis} · lot ${carton.lot} : ${carton.pieces} pièces${carton.pieces < carton.pieces_initiales ? ' (carton entamé)' : ''}. Prenez un sachet et scannez son ticket.`,
+    extra: { preparation: pourTelephone(vue) },
+  });
+}
+
+// Fin d'une sortie par sachet : exports (quantité en sachets), un détail par carton utilisé (1 colis si le carton est
+// vide, 0 s'il reste au stock entamé) ; les cartons vides quittent le stock. Si le stock a changé, rien ne sort.
+async function terminerSachets(connexion, req, id, repondre, donnees, avant = '') {
+  const p = await chargerPreparation(connexion, id, true);
+  const [sachets] = await connexion.query('SELECT carton_entame_id, pieces FROM sachets_sortis WHERE preparation_id = ?', [id]);
+  const [cartons] = await connexion.query(
+    'SELECT id, colis, lot, pieces, statut FROM cartons_entames WHERE id IN (?) ORDER BY id', [[0, ...new Set(sachets.map((s) => s.carton_entame_id))]]
+  );
+  const parCarton = new Map(cartons.map((c) => [c.id, c]));
+  const utilisees = p.lignes.filter((l) => l.preleves > 0);
+  const vide = (l) => parCarton.get(l.carton_entame_id)?.statut === 'vide';
+  const enStock = new Map((await lignesEnStock(connexion, true)).map((l) => [l.id, l]));
+  const aRetirer = new Map(); // carton vide : un colis de moins sur sa ligne de stock
+  for (const l of utilisees) if (vide(l)) aRetirer.set(l.placement_id, (aRetirer.get(l.placement_id) ?? 0) + 1);
+  const manquant = utilisees.find((l) => aRetirer.has(l.placement_id) && !(enStock.get(l.placement_id)?.quantite >= aRetirer.get(l.placement_id)));
+  if (manquant) {
+    await connexion.query(
+      "UPDATE preparations_export SET statut = 'annulee', date_fin = NOW(), motif_fin = ? WHERE id = ?",
+      [`Stock modifié pendant la préparation (${code(manquant.emplacement)}, lot ${manquant.lot})`, id]
+    );
+    await CE.remettreSachets(connexion, [id]);
+    return repondre('stock_modifie', {
+      ...donnees,
+      message: `Le stock a changé pendant la préparation (${code(manquant.emplacement)}, lot ${lotSansSuffixe(manquant.lot)} : sortie faite depuis le web ?). Rien n'est sorti : remettez les sachets dans leur carton et recommencez la sortie.`,
+      extra: { preparation: pourTelephone(await chargerPreparation(connexion, id, true)) },
+    });
+  }
+  const total = sachets.reduce((t, s) => t + Number(s.pieces), 0);
+  const [e] = await connexion.query(
+    `INSERT INTO exports (reference, type, taille_bobine, quantite, unite, destination, origine, hors_fifo, utilisateur_id)
+     VALUES (?, 'connecteur', NULL, ?, 'sachet', ?, 'mobile', 0, ?)`,
+    [p.reference, sachets.length, p.destination, req.utilisateur.id]
+  );
+  for (const l of utilisees) {
+    await connexion.query(
+      'INSERT INTO export_details (export_id, reception_id, lot, date_reception, emplacement, quantite) VALUES (?, ?, ?, ?, ?, ?)',
+      [e.insertId, l.reception_id, l.lot, l.date_reception.replace('T', ' '), l.emplacement, vide(l) ? 1 : 0]
+    );
+  }
+  for (const [placementId, q] of aRetirer) {
+    if (enStock.get(placementId).quantite <= q) await connexion.query('DELETE FROM placements WHERE id = ?', [placementId]);
+    else await connexion.query('UPDATE placements SET quantite = quantite - ? WHERE id = ?', [q, placementId]);
+  }
+  await connexion.query('UPDATE sachets_sortis SET export_id = ? WHERE preparation_id = ?', [e.insertId, id]);
+  await connexion.query(
+    "UPDATE preparations_export SET statut = 'terminee', date_fin = NOW(), export_id = ?, carton_ouvert = NULL, quantite = ? WHERE id = ?",
+    [e.insertId, sachets.length, id]
+  );
+  // places libérées par les cartons vides
+  const restantParPlace = new Map();
+  for (const l of enStock.values()) if (l.emplacement) restantParPlace.set(l.emplacement, (restantParPlace.get(l.emplacement) ?? 0) + l.quantite);
+  for (const [placementId, q] of aRetirer) {
+    const s = enStock.get(placementId);
+    if (s.emplacement) restantParPlace.set(s.emplacement, restantParPlace.get(s.emplacement) - q);
+  }
+  const liberees = [...new Set([...aRetirer.keys()].map((pid) => enStock.get(pid).emplacement).filter((x) => x && restantParPlace.get(x) === 0))];
+  const vides = cartons.filter((c) => c.statut === 'vide');
+  const aImprimer = cartons.filter((c) => c.statut === 'en_stock');
+  return repondre('sortie_terminee', {
+    ...donnees,
+    message: `${avant}Sortie terminée : ${sachets.length} sachet(s) de ${p.reference} (${total} pièces) vers ${p.destination} (export n° ${e.insertId}).` +
+      (aImprimer.length ? ` Nouveau ticket à imprimer (page « Tickets connecteurs » du web) : ${aImprimer.map((c) => `carton n° ${c.colis}, ${c.pieces} pièces`).join(' ; ')}.` : '') +
+      (vides.length ? ` Carton(s) vide(s) n° ${vides.map((c) => c.colis).join(', ')} : il(s) quitte(nt) le stock, jetez-le(s).` : '') +
+      (liberees.length ? ` Place(s) libérée(s) : ${liberees.join(', ')}.` : ''),
+    extra: {
+      export_id: e.insertId, places_liberees: liberees, preparation: pourTelephone(await chargerPreparation(connexion, id, true)),
+      cartons_a_imprimer: aImprimer.map((c) => ({ colis: c.colis, lot: c.lot, pieces: c.pieces })),
+    },
+  });
+}
+
+// POST /api/mobile/export/:id/sachet  { uuid, qr, saisie_manuelle? } : 2e temps, le ticket du sachet pris dans le carton
+// ouvert. Le carton garde quantité − pièces du sachet (nouveau ticket à imprimer) ; vide, il quittera le stock. Carton
+// vide et sachets encore à prendre : le carton suivant (FIFO). Le dernier sachet termine la sortie.
+router.post('/:id/sachet', operation('export', async (connexion, req) => {
+  let p = await chargerPreparation(connexion, Number(req.params.id), true);
+  verifierProprietaire(p, req.utilisateur);
+  // règle « étiquette non unique » (page Règles) : sachets aux tickets identiques acceptés
+  const unique = !(await etiquetteLibre(connexion, 'export', 'connecteur'));
+  const lu = lireTicket(req.body.qr);
+  const ticket = unique ? lu : sansUnicite(lu);
+  const carton = await CE.parId(connexion, p.carton_ouvert, true);
+  const base = {
+    preparation_id: p.id, reference: ticket?.reference ?? null, lot: ticket?.lot ?? null, quantite_ticket: ticket?.quantite ?? null,
+    pieces: piecesDuTicket(ticket), ticket: ticket?.cle ?? null, emplacement_scanne: carton?.emplacement ?? null,
+  };
+  const repondre = (resultat, donnees) =>
+    enregistrer(connexion, req, 'export', resultat, { ...base, ...donnees, extra: { preparation: pourTelephone(p), ...(donnees.extra ?? {}) } });
+
+  if (p.statut !== 'en_cours') {
+    return repondre('preparation_close', {
+      message: p.statut === 'terminee' ? 'Cette sortie est déjà terminée.' : `Cette sortie est annulée${p.motif_fin ? ' : ' + p.motif_fin : ''}. Recommencez la sortie.`,
+    });
+  }
+  if (p.mode !== 'sachet') throw erreur(409, "Cette sortie se fait par carton : scannez l'emplacement puis le ticket du carton.");
+  if (!carton) throw erreur(409, "Scannez d'abord l'étiquette de l'emplacement, puis le ticket du carton.");
+  if (!ticket) return repondre('ticket_illisible', { message: messageIllisible(req.body.qr) });
+  const pieces = piecesDuTicket(ticket);
+  // le ticket du carton rescanné par erreur (même clé et une quantité du carton)
+  if (lu?.cle === carton.ticket && [carton.pieces, carton.pieces_initiales, carton.pieces_imprimees].includes(piecesDuTicket(lu))) {
+    return repondre('mauvais_produit', { message: `C'est le ticket du carton n° ${carton.colis} : scannez le ticket du sachet pris dans ce carton.` });
+  }
+  if (ticket.reference !== p.reference.toUpperCase()) {
+    return repondre('mauvais_produit', { message: `Mauvais produit : ${ticket.reference} au lieu de ${p.reference}. Prenez un sachet du carton n° ${carton.colis}.` });
+  }
+  if (lotSansSuffixe(ticket.lot) !== carton.lot) {
+    return repondre('mauvais_produit', { message: `Ce sachet est du lot ${ticket.lot}, pas du lot du carton n° ${carton.colis} (${carton.lot}) : remettez-le et prenez un sachet de ce carton.` });
+  }
+  if (!pieces) return repondre('ticket_illisible', { message: 'Quantité du sachet illisible sur son ticket.' });
+  if (unique && ticket.cle) {
+    const [[deja]] = await connexion.query('SELECT 1 AS oui FROM sachets_sortis WHERE ticket = ? LIMIT 1', [ticket.cle]);
+    if (deja) return repondre('deja_traite', { message: `Ce sachet (n° ${ticket.colis}) est déjà sorti : prenez un autre sachet.` });
+    // carton dont les sachets ont été comptés : le sachet doit être un de ceux-là (le stock du carton reste juste)
+    const [[compte]] = await connexion.query(
+      'SELECT COUNT(*) AS n, COALESCE(SUM(ticket = ?), 0) AS ici FROM sachets_comptes WHERE carton_entame_id = ?', [ticket.cle, carton.id]
+    );
+    if (Number(compte.n) && !Number(compte.ici)) {
+      return repondre('mauvais_produit', { message: `Ce sachet (n° ${ticket.colis}) n'a pas été compté dans le carton n° ${carton.colis} : remettez-le et prenez un sachet de ce carton.` });
+    }
+  }
+  if (pieces > carton.pieces) {
+    return repondre('mauvais_produit', { message: `Le carton n° ${carton.colis} n'a plus que ${carton.pieces} pièces : un sachet de ${pieces} pièces ne peut pas en sortir. Vérifiez le ticket du sachet.` });
+  }
+
+  const apres = carton.pieces - pieces;
+  await CE.changerPieces(connexion, carton, apres);
+  await connexion.query(
+    `INSERT INTO sachets_sortis (preparation_id, carton_entame_id, ticket, qr, pieces, pieces_carton_avant, pieces_carton_apres, utilisateur_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p.id, carton.id, ticket.cle, String(req.body.qr ?? '').trim().slice(0, 500), pieces, carton.pieces, apres, req.utilisateur.id]
+  );
+  const ligne = p.lignes.find((l) => !l.valide && l.carton_entame_id === carton.id) ?? p.lignes.find((l) => !l.valide);
+  await connexion.query(
+    'UPDATE preparation_lignes SET preleves = preleves + 1, valide = ?, date_validation = IF(?, NOW(), date_validation) WHERE id = ?',
+    [apres === 0 ? 1 : 0, apres === 0, ligne.id]
+  );
+  if (apres === 0) await connexion.query('UPDATE preparations_export SET carton_ouvert = NULL WHERE id = ?', [p.id]);
+  const [[{ n }]] = await connexion.query('SELECT COUNT(*) AS n FROM sachets_sortis WHERE preparation_id = ?', [p.id]);
+  const pris = Number(n);
+  const donnees = { reception_id: ligne.reception_id, pieces };
+  const fait = `Sachet pris (${pieces} pièces). `;
+  if (pris >= p.quantite) return terminerSachets(connexion, req, p.id, repondre, donnees, fait);
+  const encore = p.quantite - pris;
+  if (apres > 0) {
+    p = await chargerPreparation(connexion, p.id, true);
+    return repondre('prelevement_ok', {
+      ...donnees,
+      message: `${fait}Carton n° ${carton.colis} : il reste ${apres} pièces, son nouveau ticket est à imprimer (page « Tickets connecteurs » du web). Encore ${encore} sachet(s) : scannez le sachet suivant.`,
+      extra: { titre: 'Sachet pris', preparation: pourTelephone(p) },
+    });
+  }
+  // carton vide : le carton suivant (FIFO, un carton entamé d'abord)
+  const videCarton = `Le carton n° ${carton.colis} est vide : il quittera le stock, jetez-le. `;
+  const suivant = await choisirCarton(connexion, await stockDisponible(connexion), p.reference.toUpperCase());
+  if (suivant.erreur) {
+    return terminerSachets(connexion, req, p.id, repondre, donnees, `${fait}Plus de carton de ${p.reference} au stock : la sortie s'arrête à ${pris} sachet(s). `);
+  }
+  await ajouterCarton(connexion, p.id, Math.max(0, ...p.lignes.map((l) => l.ordre)) + 1, suivant);
+  p = await chargerPreparation(connexion, p.id, true);
+  const prochain = suivant.carton
+    ? `le carton entamé n° ${suivant.carton.colis} (${suivant.carton.pieces} pièces)`
+    : `un carton du lot ${lotSansSuffixe(suivant.ligne.lot)}`;
+  return repondre('prelevement_ok', {
+    ...donnees,
+    message: `${fait}${videCarton}Encore ${encore} sachet(s) : allez en ${code(suivant.ligne.emplacement)} et ouvrez ${prochain}.`,
+    extra: { titre: 'Sachet pris', preparation: pourTelephone(p) },
+  });
+}));
+
+// ---------- Carton sans ticket de carton de l'application (migration 065) ----------
+// « Pas de ticket de carton » : le magasinier scanne TOUS les sachets du carton (à l'emplacement du prélèvement, lot
+// FIFO, un seul lot) ; « Créer le ticket du carton » : pièces = somme des sachets comptés. Le carton entamé prévu à ce
+// prélèvement (sans son ticket) est recompté ; sinon un nouveau carton entamé est créé (n° de colis 9xxxxx). Son
+// ticket s'imprime sur la page « Tickets connecteurs » du web ; le magasinier le colle, le scanne (POST
+// /:id/scan), puis scanne les sachets servis : seuls les sachets comptés sortent de ce carton.
+
+// POST /api/mobile/export/:id/compter-sachet  { uuid, emplacement, qr, saisie_manuelle? } : un sachet du carton compté
+router.post('/:id/compter-sachet', operation('export', async (connexion, req) => {
+  let p = await chargerPreparation(connexion, Number(req.params.id), true);
+  verifierProprietaire(p, req.utilisateur);
+  const unique = !(await etiquetteLibre(connexion, 'export', 'connecteur'));
+  const lu = lireTicket(req.body.qr);
+  const ticket = unique ? lu : sansUnicite(lu);
+  const scanne = lireEmplacement(req.body.emplacement);
+  const base = {
+    preparation_id: p.id, reference: ticket?.reference ?? null, lot: ticket?.lot ?? null, quantite_ticket: ticket?.quantite ?? null,
+    pieces: piecesDuTicket(ticket), ticket: ticket?.cle ?? null, emplacement_scanne: scanne,
+  };
+  const repondre = (resultat, donnees) =>
+    enregistrer(connexion, req, 'export', resultat, { ...base, ...donnees, extra: { preparation: pourTelephone(p), ...(donnees.extra ?? {}) } });
+
+  if (p.statut !== 'en_cours') {
+    return repondre('preparation_close', {
+      message: p.statut === 'terminee' ? 'Cette sortie est déjà terminée.' : `Cette sortie est annulée${p.motif_fin ? ' : ' + p.motif_fin : ''}. Recommencez la sortie.`,
+    });
+  }
+  if (p.mode !== 'sachet') throw erreur(409, 'Le comptage d\'un carton ne sert qu\'aux sorties par sachet.');
+  const ouvert = await CE.parId(connexion, p.carton_ouvert);
+  if (ouvert) return repondre('deja_traite', { message: `Le carton n° ${ouvert.colis} est déjà ouvert : scannez le sachet pris (ou « Changer de carton »).` });
+  const ligne = p.lignes.find((l) => !l.valide);
+  if (!ligne) return repondre('preparation_close', { message: 'Plus rien à prendre pour cette sortie.' });
+  if (!scanne || ligne.emplacement !== scanne) {
+    return repondre('faux_emplacement', { message: `Comptez le carton à son emplacement : ${code(ligne.emplacement)}${scanne ? `, pas ${code(scanne)}` : ''}. Scannez d'abord l'étiquette de l'emplacement.` });
+  }
+  if (!ticket) return repondre('ticket_illisible', { message: messageIllisible(req.body.qr) });
+  // le ticket d'un carton de l'application, scanné à la place d'un sachet
+  const carton = lu?.cle ? await CE.cartonEntame(connexion, lu.cle) : null;
+  if (carton) {
+    return repondre('mauvais_produit', { message: `C'est le ticket du carton n° ${carton.colis} : ce carton a déjà son ticket. Touchez « Annuler le comptage » et scannez ce ticket comme ticket du carton.` });
+  }
+  if (ticket.reference !== p.reference.toUpperCase()) {
+    return repondre('mauvais_produit', { message: `Mauvais produit : ${ticket.reference} au lieu de ${p.reference}. Ce sachet n'est pas de ce carton.` });
+  }
+  const lots = lotSansSuffixe(ligne.lot).split('/');
+  const lot = lotSansSuffixe(ticket.lot);
+  if (!lots.includes(lot)) {
+    return repondre('mauvais_produit', { message: `FIFO : ce sachet est du lot ${lot}. En ${code(scanne)}, le carton à ouvrir est du lot ${lots.join(' ou ')} (le plus ancien).` });
+  }
+  const pieces = piecesDuTicket(ticket);
+  if (!pieces) return repondre('ticket_illisible', { message: 'Quantité du sachet illisible sur son ticket.' });
+  const avant = await CE.comptageEnCours(connexion, p.id);
+  if (avant.sachets && avant.lot !== lot) {
+    return repondre('mauvais_produit', { message: `Ce sachet est du lot ${lot}, les sachets déjà comptés du lot ${avant.lot} : un carton n'a qu'un lot. Remettez-le.` });
+  }
+  if (unique && ticket.cle) {
+    const [[ici]] = await connexion.query(
+      'SELECT 1 AS oui FROM sachets_comptes WHERE preparation_id = ? AND carton_entame_id IS NULL AND ticket = ? LIMIT 1', [p.id, ticket.cle]
+    );
+    if (ici) return repondre('deja_traite', { message: `Ce sachet (n° ${ticket.colis}) est déjà compté : scannez le sachet suivant.` });
+    const [[sorti]] = await connexion.query('SELECT 1 AS oui FROM sachets_sortis WHERE ticket = ? LIMIT 1', [ticket.cle]);
+    if (sorti) return repondre('deja_traite', { message: `Ce sachet (n° ${ticket.colis}) est déjà sorti du stock : il ne compte pas dans ce carton.` });
+    // déjà compté dans un autre carton au stock (le carton prévu ici, recompté, est accepté)
+    const [[ailleurs]] = await connexion.query(
+      `SELECT ce.colis, ce.emplacement FROM sachets_comptes s JOIN cartons_entames ce ON ce.id = s.carton_entame_id
+       WHERE s.ticket = ? AND ce.statut = 'en_stock' AND ce.id <> ? LIMIT 1`,
+      [ticket.cle, ligne.carton_entame_id ?? 0]
+    );
+    if (ailleurs) return repondre('deja_traite', { message: `Ce sachet (n° ${ticket.colis}) est compté dans le carton n° ${ailleurs.colis} (${code(ailleurs.emplacement)}) : il n'est pas de ce carton.` });
+  }
+  await connexion.query(
+    `INSERT INTO sachets_comptes (preparation_id, ticket, qr, reference, lot, suffixe, pieces, utilisateur_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [p.id, ticket.cle, String(req.body.qr ?? '').trim().slice(0, 500), ticket.reference, lot, ticket.suffixe ?? null, pieces, req.utilisateur.id]
+  );
+  p = await chargerPreparation(connexion, p.id, true);
+  const n = avant.sachets + 1;
+  return repondre('sachet_compte', {
+    reception_id: ligne.reception_id,
+    message: `Sachet compté (${pieces} pièces). Carton : ${n} sachet(s), ${avant.pieces + pieces} pièces. Scannez le sachet suivant ; tous comptés : « Créer le ticket du carton ».`,
+    extra: { preparation: pourTelephone(p) },
+  });
+}));
+
+// POST /api/mobile/export/:id/creer-carton  { uuid } : le ticket du carton, avec les sachets comptés
+router.post('/:id/creer-carton', operation('export', async (connexion, req) => {
+  let p = await chargerPreparation(connexion, Number(req.params.id), true);
+  verifierProprietaire(p, req.utilisateur);
+  const repondre = (resultat, donnees) =>
+    enregistrer(connexion, req, 'export', resultat, { preparation_id: p.id, reference: p.reference, ...donnees, extra: { preparation: pourTelephone(p), ...(donnees.extra ?? {}) } });
+  if (p.statut !== 'en_cours') return repondre('preparation_close', { message: 'Cette sortie est close : rien n\'est créé.' });
+  if (p.mode !== 'sachet') throw erreur(409, 'Le comptage d\'un carton ne sert qu\'aux sorties par sachet.');
+  if (p.carton_ouvert) throw erreur(409, 'Un carton est déjà ouvert pour cette sortie.');
+  const ligne = p.lignes.find((l) => !l.valide);
+  if (!ligne) return repondre('preparation_close', { message: 'Plus rien à prendre pour cette sortie.' });
+  const [comptes] = await connexion.query(
+    'SELECT id, lot, suffixe, pieces FROM sachets_comptes WHERE preparation_id = ? AND carton_entame_id IS NULL ORDER BY id FOR UPDATE', [p.id]
+  );
+  if (!comptes.length) throw erreur(409, 'Aucun sachet compté : scannez d\'abord tous les sachets du carton.');
+  const total = comptes.reduce((s, c) => s + Number(c.pieces), 0);
+  const lot = comptes[0].lot;
+  // le carton entamé prévu à ce prélèvement, sans son ticket : il est recompté (même ticket, nouvelle quantité)
+  const prevu = ligne.carton_entame_id ? await CE.parId(connexion, ligne.carton_entame_id, true) : null;
+  const recompte = !!prevu && prevu.statut === 'en_stock' && prevu.lot === lot && !(await CE.priseParUneAutreSortie(connexion, prevu.id, p.id));
+  let id;
+  if (recompte) {
+    // le nouveau comptage remplace l'ancien : seuls les sachets comptés maintenant sortent de ce carton
+    await connexion.query('DELETE FROM sachets_comptes WHERE carton_entame_id = ?', [prevu.id]);
+    await CE.recompter(connexion, prevu, total, req.utilisateur.id, ligne.emplacement);
+    id = prevu.id;
+  } else {
+    const [[r]] = await connexion.query('SELECT pieces_par_colis FROM receptions WHERE id = ?', [ligne.reception_id]);
+    id = await CE.creerAvecTicket(connexion, {
+      reference: p.reference.toUpperCase(), lot: `${lot}-${comptes[0].suffixe ?? '1'}`, receptionId: ligne.reception_id, emplacement: ligne.emplacement,
+      piecesInitiales: r?.pieces_par_colis ?? total, pieces: total, utilisateurId: req.utilisateur.id, compte: true,
+    });
+    await connexion.query('UPDATE preparation_lignes SET carton_entame_id = ? WHERE id = ?', [id, ligne.id]);
+  }
+  await connexion.query('UPDATE sachets_comptes SET carton_entame_id = ? WHERE preparation_id = ? AND carton_entame_id IS NULL', [id, p.id]);
+  const c = await CE.parId(connexion, id);
+  p = await chargerPreparation(connexion, p.id, true);
+  const ecart = recompte && Number(prevu.pieces) !== total ? ` (l'application en comptait ${prevu.pieces} : stock corrigé)` : '';
+  return repondre('carton_compte', {
+    lot, pieces: total, ticket: c.ticket, emplacement_scanne: ligne.emplacement, reception_id: ligne.reception_id,
+    message: `Ticket du carton n° ${c.colis} ${recompte ? 'refait' : 'créé'} : ${comptes.length} sachet(s), ${total} pièces${ecart}. `
+      + 'Imprimez-le (page « Tickets connecteurs » du web), collez-le sur le carton, puis scannez-le.',
+    extra: { preparation: pourTelephone(p), carton_cree: { colis: c.colis, pieces: c.pieces, qr: c.qr } },
+  });
+}));
+
+// POST /api/mobile/export/:id/compter-annuler : le comptage en cours est abandonné (rien n'est créé)
+router.post('/:id/compter-annuler', async (req, res, next) => {
+  const connexion = await db.getConnection();
+  try {
+    await verrouillerStock(connexion);
+    await connexion.beginTransaction();
+    const p = await chargerPreparation(connexion, Number(req.params.id), true);
+    verifierProprietaire(p, req.utilisateur);
+    await connexion.query('DELETE FROM sachets_comptes WHERE preparation_id = ? AND carton_entame_id IS NULL', [p.id]);
+    await connexion.commit();
+    res.json(pourTelephone(await chargerPreparation(db, p.id)));
+  } catch (err) {
+    await connexion.rollback();
+    next(err);
+  } finally {
+    await libererStock(connexion);
+    connexion.release();
+  }
+});
+
+// POST /api/mobile/export/:id/changer-carton : le carton ouvert n'est pas le bon (aucun sachet pris dedans). Un carton
+// seulement ouvert est oublié ; un carton déjà entamé reste celui à finir.
+router.post('/:id/changer-carton', async (req, res, next) => {
+  const connexion = await db.getConnection();
+  try {
+    await verrouillerStock(connexion);
+    await connexion.beginTransaction();
+    const p = await chargerPreparation(connexion, Number(req.params.id), true);
+    verifierProprietaire(p, req.utilisateur);
+    if (p.statut !== 'en_cours' || p.mode !== 'sachet' || !p.carton_ouvert) throw erreur(409, 'Aucun carton ouvert pour cette sortie.');
+    const [[s]] = await connexion.query('SELECT COUNT(*) AS n FROM sachets_sortis WHERE preparation_id = ? AND carton_entame_id = ?', [p.id, p.carton_ouvert]);
+    if (Number(s.n) > 0) throw erreur(409, 'Des sachets de ce carton sont déjà scannés : finissez-le, ou annulez la sortie.');
+    const c = await CE.parId(connexion, p.carton_ouvert, true);
+    await connexion.query('UPDATE preparations_export SET carton_ouvert = NULL WHERE id = ?', [p.id]);
+    // carton seulement ouvert (pas un carton entamé importé de l'ancienne base, ni un carton aux sachets comptés) : oublié
+    if (c && c.pieces === c.pieces_initiales && c.pieces_imprimees === null && !c.import_id && !c.compte_le) {
+      await connexion.query('UPDATE preparation_lignes SET carton_entame_id = NULL WHERE preparation_id = ? AND carton_entame_id = ? AND valide = 0', [p.id, c.id]);
+      await connexion.query('DELETE FROM cartons_entames WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sachets_sortis s WHERE s.carton_entame_id = ?)', [c.id, c.id]);
+    }
+    await connexion.commit();
+    res.json(pourTelephone(await chargerPreparation(db, p.id)));
+  } catch (err) {
+    await connexion.rollback();
+    next(err);
+  } finally {
+    await libererStock(connexion);
+    connexion.release();
+  }
+});
 
 module.exports = router;

@@ -399,6 +399,7 @@ export interface ExportProduction {
   taille_bobine: TailleBobine | null;
   type_cosse?: TypeCosse | null;
   quantite: number;
+  unite?: 'colis' | 'sachet'; // connecteurs servis par sachet (migration 062) : quantité en sachets
   pieces?: number | null; // pièces sorties (null : inconnues)
   pieces_approx?: boolean;
   niveau_wip?: string | null; // bobine WIP P1 : son niveau (1, 2 ou 3)
@@ -413,6 +414,32 @@ export interface ExportProduction {
   urgence?: { colis: number; import_id: number; numero_livraison: string | null; autorise_par: string | null } | null;
 }
 
+// Filtres de la page Import et une page d'imports (compteurs : tous les imports)
+export interface FiltresImports {
+  statut: StatutImport | '';
+  reference: string;
+  lot: string;
+  type: TypeProduit | '';
+  du: string;
+  au: string;
+}
+export interface PageImports extends PageListe<ImportArrivage> {
+  compteurs: { tous: number; en_attente: number; ajoute: number };
+}
+
+// Filtres du détail des sorties (page Export) et une page de sorties avec les totaux de toutes les sorties filtrées
+export interface FiltresSorties {
+  reference: string;
+  lot: string;
+  type: TypeProduit | '';
+  du: string;
+  au: string;
+}
+export interface PageSorties extends PageListe<ExportProduction> {
+  total_produits: number; // produits (colis) sortis ; les sorties par sachet sont comptées à part
+  total_sachets: number;
+}
+
 export function libelleProduit(r: { type: TypeProduit | null; taille_bobine: TailleBobine | null; type_cosse?: TypeCosse | null }): string {
   const type = TYPES_PRODUIT.find((t) => t.valeur === r.type)?.libelle ?? '';
   const taille = TAILLES_BOBINE.find((t) => t.valeur === r.taille_bobine)?.libelle;
@@ -420,7 +447,7 @@ export function libelleProduit(r: { type: TypeProduit | null; taille_bobine: Tai
   return taille ? `${type} · ${taille}` : type;
 }
 
-// Cosses : axiale (petite, 4 par palette) ou plate (10 par palette)
+// Cosses : axiale (petite : 12 seules par palette, 6 avec 1 à 5 plates, 3 avec 6 à 10 plates) ou plate (10 par palette)
 export type TypeCosse = 'axiale' | 'plat';
 
 // 2300 → "2 300", comme dans l'outil actuel du magasin
@@ -448,6 +475,11 @@ export class ReceptionService {
 
   getImports(): Observable<ImportArrivage[]> {
     return this.http.get<ImportArrivage[]>(`${this.api}/imports`);
+  }
+
+  // Une page de la page Import, filtrée par le serveur (tout l'historique reste consultable, page après page)
+  getImportsPage(filtres: FiltresImports, page: number, taille: number): Observable<PageImports> {
+    return this.http.get<PageImports>(`${this.api}/imports`, { params: { ...nettoyer(filtres), page, taille } });
   }
 
   // Import saisi à la main par l'administrateur (essais) : type d'après le catalogue Articles
@@ -569,6 +601,11 @@ export class ReceptionService {
     return this.http.get<ExportProduction[]>(`${this.api}/exports`);
   }
 
+  // Une page du détail des sorties, filtrée par le serveur (tout l'historique reste consultable, page après page)
+  getExportsPage(filtres: FiltresSorties, page: number, taille: number): Observable<PageSorties> {
+    return this.http.get<PageSorties>(`${this.api}/exports`, { params: { ...nettoyer(filtres), page, taille } });
+  }
+
   apercuExport(reference: string, quantite: number): Observable<ApercuExport> {
     return this.http.get<ApercuExport>(`${this.api}/exports/apercu`, { params: { reference, quantite } });
   }
@@ -640,6 +677,11 @@ export class ReceptionService {
   // ---------- Journal des alertes du mobile (administrateur, chef de magasin) ----------
   getJournal(filtres: FiltresJournal): Observable<LigneJournal[]> {
     return this.http.get<LigneJournal[]>(`${this.api}/journal`, { params: nettoyer(filtres) });
+  }
+
+  // Une page du journal (tout l'historique reste consultable, page après page)
+  getJournalPage(filtres: FiltresJournal, page: number, taille: number): Observable<PageListe<LigneJournal>> {
+    return this.http.get<PageListe<LigneJournal>>(`${this.api}/journal`, { params: { ...nettoyer(filtres), page, taille } });
   }
 
   getResumeJournal(filtres: FiltresJournal): Observable<ResumeJournal> {
@@ -943,6 +985,14 @@ export interface TableauDeBord {
 }
 
 // ---------- Journal des alertes du mobile ----------
+// Une page d'une longue liste (journal, détail des sorties, imports, demandes traitées) et le nombre total de lignes
+export interface PageListe<T> {
+  lignes: T[];
+  total: number;
+  page: number;
+  taille: number;
+}
+
 export interface FiltresJournal {
   du?: string;
   au?: string;

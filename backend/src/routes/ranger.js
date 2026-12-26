@@ -54,8 +54,10 @@ router.get('/', async (req, res, next) => {
        ORDER BY m.date_mouvement DESC, m.id DESC LIMIT 500`,
       fm.valeurs
     );
+    // Refus : peu de lignes parmi tous les contrôles. Sans l'indication, MySQL parcourt tous les contrôles de la période
+    // dans l'ordre des dates (plus d'une seconde pour un mois) ; avec, il lit seulement les contrôles « ranger » (même résultat)
     const [refus] = await db.query(
-      `SELECT c.id, DATE_FORMAT(c.date_controle, '%Y-%m-%dT%H:%i:%s') AS date, c.resultat, c.reference, c.lot,
+      `SELECT /*+ SET_VAR(optimizer_switch='prefer_ordering_index=off') */ c.id, DATE_FORMAT(c.date_controle, '%Y-%m-%dT%H:%i:%s') AS date, c.resultat, c.reference, c.lot,
               c.emplacement_prevu AS depuis, c.emplacement_scanne AS vers, c.message, ${PERSONNE}
        FROM controles_mobile c LEFT JOIN utilisateurs u ON u.id = c.utilisateur_id
        WHERE c.controle = 'ranger' AND c.resultat <> 'deplace'${fc.sql}

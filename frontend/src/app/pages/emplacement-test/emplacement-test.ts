@@ -27,7 +27,8 @@ import {
   nombreProduits,
   remplissageCosses,
   COSSES_PAR_PALETTE,
-  COSSES_AXIALES_PAR_PALETTE,
+  cossesAcceptees,
+  maxAxiales,
   emplacementTampon,
   estTampon,
   estZoneNc,
@@ -245,9 +246,9 @@ export class EmplacementTest implements OnInit {
     if (k) return `${k.cosses} cosse${k.cosses > 1 ? 's' : ''}`; // la couleur kraft dit « cartons de cosses »
     if (liste[0]?.type === 'connecteur') return `${nombreProduits(liste)} carton${nombreProduits(liste) > 1 ? 's' : ''}`;
     if (liste[0]?.type === 'cosse') {
-      // plates et axiales chacune à part : « 7/10 · 2/3 ax. »
+      // plates et axiales : « 7/10 · 2/3 ax. » (axiales : 12 seules, 6 avec 1 à 5 plates, 3 avec 6 à 10 plates)
       const c = remplissageCosses(liste);
-      return [c.plates && `${c.plates}/${COSSES_PAR_PALETTE}`, c.axiales && `${c.axiales}/${COSSES_AXIALES_PAR_PALETTE} ax.`].filter(Boolean).join(' · ');
+      return [c.plates && `${c.plates}/${COSSES_PAR_PALETTE}`, c.axiales && `${c.axiales}/${maxAxiales(c.plates)} ax.`].filter(Boolean).join(' · ');
     }
     const cap = liste.length ? capacitePalette(liste[0]) : 1;
     return cap > 1 ? `${nombreProduits(liste)}/${cap}` : '';
@@ -261,10 +262,11 @@ export class EmplacementTest implements OnInit {
     if (!liste.length) return 0;
     if (this.carton(code)) return 1; // une palette de cosses occupe tout l'emplacement
     if (liste[0].type === 'connecteur') return 1;
-    // cosses : pleine quand il n'y a plus de place ni pour une plate ni pour une axiale
+    // cosses : pleine quand il n'y a plus de place ni pour une plate ni pour une axiale ; sinon la plus remplie des deux
     if (liste[0].type === 'cosse') {
       const c = remplissageCosses(liste);
-      return (Math.min(c.plates, COSSES_PAR_PALETTE) + Math.min(c.axiales, COSSES_AXIALES_PAR_PALETTE)) / (COSSES_PAR_PALETTE + COSSES_AXIALES_PAR_PALETTE);
+      if (!cossesAcceptees(c.plates + 1, c.axiales) && !cossesAcceptees(c.plates, c.axiales + 1)) return 1;
+      return Math.min(0.99, Math.max(c.plates / COSSES_PAR_PALETTE, c.axiales / maxAxiales(c.plates)));
     }
     return nombreProduits(liste) / capacitePalette(liste[0]);
   }
@@ -299,7 +301,10 @@ export class EmplacementTest implements OnInit {
     if (l.type === 'connecteur') return 'Une seule référence et un seul lot sur cet emplacement';
     if (l.type === 'cosse') {
       const c = remplissageCosses(liste);
-      return `Encore ${Math.max(0, COSSES_PAR_PALETTE - c.plates)} cosse(s) plate(s) et ${Math.max(0, COSSES_AXIALES_PAR_PALETTE - c.axiales)} axiale(s)`;
+      // une plate de plus peut baisser le maximum des axiales (6 puis 3) : on compte ce qui passe vraiment
+      let plates = 0;
+      while (cossesAcceptees(c.plates + plates + 1, c.axiales)) plates++;
+      return `Encore ${plates} cosse(s) plate(s) ou ${Math.max(0, maxAxiales(c.plates) - c.axiales)} axiale(s)`;
     }
     const reste = capacitePalette(l) - nombreProduits(liste);
     return `Encore ${reste} bobine(s) de cette taille`;
@@ -316,7 +321,7 @@ export class EmplacementTest implements OnInit {
     if (type === 'connecteur') return `1 palette · ${r}`;
     if (type === 'cosse') {
       const c = remplissageCosses(this.contenus(code));
-      return `1 palette · ${c.plates}/${COSSES_PAR_PALETTE} cosses plates · ${c.axiales}/${COSSES_AXIALES_PAR_PALETTE} axiales`;
+      return `1 palette · ${c.plates}/${COSSES_PAR_PALETTE} cosses plates · ${c.axiales}/${maxAxiales(c.plates)} axiales`;
     }
     return `1 palette · ${r} bobines`;
   }

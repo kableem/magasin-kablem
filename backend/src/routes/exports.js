@@ -9,6 +9,7 @@ const { expirerPreparations, retirerReserves } = require('../reservations');
 const { marquerWipProche } = require('../regles');
 const { piecesDuScan, piecesParLigne, piecesDe, cumulerPieces, niveauxWip, marquerNiveauxWip } = require('../pieces');
 const { ficheBobines, excelBobines } = require('../fiche-sorties');
+const { pdfTicketsCorriges } = require('../etiquettes');
 
 // Stock disponible pour une sortie : en place, moins ce que les sorties du mobile ont réservé
 async function stockSortie(connexion, verrou = false) {
@@ -127,12 +128,15 @@ async function piecesSortie(connexion, prelevements) {
 // 1) Sortie du mobile : la somme des pièces des tickets scannés (« référence ; pièces ; … »), si chaque colis sorti a son ticket lu.
 // 2) Sinon : les pièces connues des lignes de stock prises (ticket de réception, stdpack de l'import Excel).
 // Inconnues : null (le web affiche « — »).
+// Seules les sorties demandées sont lues (une page du détail des sorties : quelques dizaines, et non tout l'historique).
 async function ajouterPiecesSorties(connexion, exports) {
   if (!exports.length) return;
+  const ids = exports.map((e) => e.id);
   const [scans] = await connexion.query(
     `SELECT p.export_id, c.pieces, c.qr_brut
      FROM controles_mobile c JOIN preparations_export p ON p.id = c.preparation_id
-     WHERE p.export_id IS NOT NULL AND c.controle = 'export' AND c.resultat IN ('prelevement_ok', 'sortie_terminee')`
+     WHERE p.export_id IN (?) AND c.controle = 'export' AND c.resultat IN ('prelevement_ok', 'sortie_terminee')`,
+    [ids]
   );
   const parTickets = new Map();
   for (const c of scans) {
@@ -143,18 +147,29 @@ async function ajouterPiecesSorties(connexion, exports) {
     else s.pieces += p;
     parTickets.set(c.export_id, s);
   }
-  const [lignes] = await connexion.query('SELECT export_id, reception_id, emplacement, CAST(SUM(quantite) AS SIGNED) AS quantite FROM export_details GROUP BY export_id, reception_id, emplacement');
+  const [lignes] = await connexion.query(
+    'SELECT export_id, reception_id, emplacement, CAST(SUM(quantite) AS SIGNED) AS quantite FROM export_details WHERE export_id IN (?) GROUP BY export_id, reception_id, emplacement ORDER BY MIN(id)',
+    [ids]
+  );
   const infos = await piecesParLigne(connexion, lignes.map((l) => l.reception_id));
   const niveaux = await niveauxWip(connexion, lignes.map((l) => l.reception_id));
   // bobines WIP notées sorties avec leur sortie (migration 058) : leur niveau exact
-  const [sorties] = await connexion.query('SELECT export_id, niveau FROM retours_wip WHERE export_id IS NOT NULL AND niveau IS NOT NULL ORDER BY niveau');
+  const [sorties] = await connexion.query('SELECT export_id, niveau FROM retours_wip WHERE export_id IN (?) AND niveau IS NOT NULL ORDER BY niveau', [ids]);
   // sorties d'avant la migration 058 : le plus petit niveau connu de la ligne (la plus entamée part d'abord)
-  const [tousNiveaux] = await connexion.query('SELECT reception_id, MIN(niveau) AS niveau FROM retours_wip WHERE niveau IS NOT NULL GROUP BY reception_id');
+  const receptionIds = [...new Set(lignes.map((l) => l.reception_id).filter((id) => id !== null))];
+  const [tousNiveaux] = await connexion.query(
+    `SELECT reception_id, MIN(niveau) AS niveau FROM retours_wip
+     WHERE niveau IS NOT NULL AND (reception_id IS NULL${receptionIds.length ? ' OR reception_id IN (?)' : ''}) GROUP BY reception_id`,
+    receptionIds.length ? [receptionIds] : []
+  );
   const niveauLigne = new Map(tousNiveaux.map((x) => [x.reception_id, String(x.niveau)]));
+  // lignes et niveaux de chaque sortie, regroupés une fois (et non recherchés dans toute la liste pour chaque sortie)
+  const lignesDe = grouper(lignes, (l) => l.export_id);
+  const niveauxDe = grouper(sorties, (x) => x.export_id);
   for (const e of exports) {
     const s = parTickets.get(e.id);
-    const siennes = lignes.filter((l) => l.export_id === e.id);
-    const exacts = sorties.filter((x) => x.export_id === e.id).map((x) => String(x.niveau));
+    const siennes = lignesDe.get(e.id) ?? [];
+    const exacts = (niveauxDe.get(e.id) ?? []).map((x) => String(x.niveau));
     const enWip = siennes.filter((l) => l.emplacement && estPlaceWip(l.emplacement));
     const niv = [...new Set(exacts.length ? exacts : enWip.map((l) => niveaux.get(l.reception_id) ?? niveauLigne.get(l.reception_id)).filter(Boolean))];
     e.wip = enWip.length > 0 || exacts.length > 0;
@@ -177,19 +192,73 @@ async function ajouterPiecesSorties(connexion, exports) {
   }
 }
 
+// Regroupe une liste par clé, en gardant l'ordre de la liste
+function grouper(liste, cle) {
+  const groupes = new Map();
+  for (const x of liste) {
+    const k = cle(x);
+    const g = groupes.get(k);
+    if (g) g.push(x);
+    else groupes.set(k, [x]);
+  }
+  return groupes;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+// Filtres du détail des sorties (page Export du web), les mêmes qu'avant sur la page : référence et lot = partie du texte
+// (majuscules et minuscules confondues), type de produit, période de la date de sortie (du, au : AAAA-MM-JJ)
+function filtresSorties(q) {
+  const conditions = [];
+  const valeurs = [];
+  const reference = String(q.reference ?? '').trim().toLowerCase();
+  if (reference) {
+    conditions.push('LOCATE(?, LOWER(e.reference COLLATE utf8mb4_bin)) > 0');
+    valeurs.push(reference);
+  }
+  const lot = String(q.lot ?? '').trim().toLowerCase();
+  if (lot) {
+    conditions.push('EXISTS (SELECT 1 FROM export_details d WHERE d.export_id = e.id AND LOCATE(?, LOWER(d.lot COLLATE utf8mb4_bin)) > 0)');
+    valeurs.push(lot);
+  }
+  if (q.type) {
+    conditions.push('e.type = ?');
+    valeurs.push(String(q.type));
+  }
+  if (DATE.test(q.du ?? '')) {
+    conditions.push('e.date_export >= ?');
+    valeurs.push(q.du);
+  }
+  if (DATE.test(q.au ?? '')) {
+    conditions.push('e.date_export < DATE_ADD(?, INTERVAL 1 DAY)');
+    valeurs.push(q.au);
+  }
+  return { ou: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', valeurs };
+}
+// Page demandée : 100 sorties par défaut, 500 au plus
+const lirePage = (q) => ({
+  page: Math.max(Number.parseInt(q.page, 10) || 1, 1),
+  taille: Math.min(Math.max(Number.parseInt(q.taille, 10) || 100, 1), 500),
+});
+
 // GET /api/exports  -> historique des sorties, avec le détail (lot, emplacement)
+// GET /api/exports?page=1&taille=100&reference=&lot=&type=&du=&au=  -> une page des sorties filtrées :
+//     { lignes, total, page, taille, total_produits, total_sachets } (totaux de toutes les sorties filtrées)
 router.get('/', async (req, res, next) => {
   try {
+    const page = req.query.page === undefined ? null : lirePage(req.query);
+    const { ou, valeurs } = page ? filtresSorties(req.query) : { ou: '', valeurs: [] };
     const [exports] = await db.query(
       `SELECT e.id, DATE_FORMAT(e.date_export, '%Y-%m-%dT%H:%i:%s') AS date_export, e.reference, e.type,
-              e.taille_bobine, e.quantite, e.destination, e.origine, e.motif_force, e.hors_fifo = 1 AS hors_fifo,
+              e.taille_bobine, e.quantite, e.unite, e.destination, e.origine, e.motif_force, e.hors_fifo = 1 AS hors_fifo,
               u.matricule AS utilisateur,
               su.colis AS urgence_colis, su.import_id AS urgence_import_id, iu.numero_livraison AS urgence_livraison, au.matricule AS urgence_autorise_par
        FROM exports e LEFT JOIN utilisateurs u ON u.id = e.utilisateur_id
        LEFT JOIN sorties_urgentes su ON su.export_id = e.id
        LEFT JOIN imports iu ON iu.id = su.import_id
        LEFT JOIN utilisateurs au ON au.id = su.autorise_par
-       ORDER BY e.date_export DESC, e.id DESC`
+       ${ou}
+       ORDER BY e.date_export DESC, e.id DESC${page ? ' LIMIT ? OFFSET ?' : ''}`,
+      page ? [...valeurs, page.taille, (page.page - 1) * page.taille] : []
     );
     // Sortie urgente : colis sorti pendant la réception de son import
     for (const e of exports) {
@@ -202,16 +271,93 @@ router.get('/', async (req, res, next) => {
         ? null
         : { colis: urgence_colis, import_id: urgence_import_id, numero_livraison: urgence_livraison, autorise_par: urgence_autorise_par };
     }
-    const [details] = await db.query(
+    // détail (lot, emplacement) des sorties renvoyées seulement (une page : quelques dizaines de sorties)
+    const ids = exports.map((e) => e.id);
+    const [details] = page && !ids.length ? [[]] : await db.query(
       `SELECT export_id, lot, DATE_FORMAT(date_reception, '%Y-%m-%dT%H:%i:%s') AS date_reception, emplacement,
               CAST(SUM(quantite) AS SIGNED) AS quantite
        FROM export_details
+       ${page ? 'WHERE export_id IN (?)' : ''}
        GROUP BY export_id, lot, date_reception, emplacement
-       ORDER BY MIN(id)`
+       ORDER BY MIN(id)`,
+      page ? [ids] : []
     );
-    for (const e of exports) e.details = details.filter((d) => d.export_id === e.id);
+    const detailsDe = grouper(details, (d) => d.export_id);
+    for (const e of exports) e.details = detailsDe.get(e.id) ?? [];
     await ajouterPiecesSorties(db, exports);
-    res.json(exports);
+    if (!page) return res.json(exports);
+    // totaux de toutes les sorties filtrées (pas seulement de la page) : produits sortis, et sachets de connecteurs à part
+    const [[t]] = await db.query(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN e.unite = 'sachet' THEN 0 ELSE e.quantite END), 0) AS produits,
+              COALESCE(SUM(CASE WHEN e.unite = 'sachet' THEN e.quantite ELSE 0 END), 0) AS sachets
+       FROM exports e ${ou}`,
+      valeurs
+    );
+    res.json({ lignes: exports, total: Number(t.total), page: page.page, taille: page.taille, total_produits: Number(t.produits), total_sachets: Number(t.sachets) });
+  } catch (err) { next(err); }
+});
+
+// Connecteurs servis par sachet (migration 062) : cartons entamés encore au stock et leur nouveau ticket à imprimer
+// (même format ACCETTATO que la correction des tickets : même référence, même lot, même suffixe, même n° de colis,
+// quantité = pièces restantes). a_imprimer : la quantité a changé depuis le dernier ticket imprimé.
+// Cartons entamés importés de l'ancienne base (migration 064, importe) : nouveau n° de colis, donc toujours à imprimer
+// tant qu'ils ne l'ont jamais été ; montrés tant que leur ligne de stock existe. Cartons aux sachets comptés sur le mobile
+// (migration 065, compte) : à imprimer tant que leur ticket n'a pas été imprimé depuis le comptage (un comptage remet
+// pieces_imprimees à NULL).
+// Page « Tickets connecteurs » du web (badge rouge du menu : GET /cartons-entames/nombre).
+const CE_A_IMPRIMER = `(ce.pieces <> COALESCE(ce.pieces_imprimees, IF(ce.import_id IS NULL AND ce.compte_le IS NULL, ce.pieces_initiales, -1)))`;
+const CE_AU_STOCK = `ce.statut = 'en_stock' AND ce.pieces > 0
+         AND (ce.pieces < ce.pieces_initiales OR ce.pieces_imprimees IS NOT NULL OR ce.import_id IS NOT NULL OR ce.compte_le IS NOT NULL)
+         AND ((ce.import_id IS NULL AND ce.compte_le IS NULL) OR EXISTS (SELECT 1 FROM placements p WHERE p.reception_id = ce.reception_id AND p.quantite > 0))`;
+
+router.get('/cartons-entames', async (req, res, next) => {
+  try {
+    const [l] = await db.query(
+      `SELECT ce.id, ce.reference, ce.lot, ce.suffixe, ce.colis, ce.emplacement, ce.pieces_initiales, ce.pieces, ce.pieces_imprimees,
+              ce.qr, ce.nb_impressions, DATE_FORMAT(ce.imprime_le, '%Y-%m-%dT%H:%i:%s') AS imprime_le,
+              DATE_FORMAT(ce.date_maj, '%Y-%m-%dT%H:%i:%s') AS date_maj, ce.import_id IS NOT NULL AS importe,
+              DATE_FORMAT(ce.compte_le, '%Y-%m-%dT%H:%i:%s') AS compte_le,
+              ${CE_A_IMPRIMER} AS a_imprimer,
+              (SELECT COUNT(*) FROM sachets_sortis s WHERE s.carton_entame_id = ce.id) AS sachets,
+              (SELECT COUNT(*) FROM sachets_comptes s WHERE s.carton_entame_id = ce.id) AS sachets_comptes
+       FROM cartons_entames ce
+       WHERE ${CE_AU_STOCK}
+       ORDER BY a_imprimer DESC, ce.date_maj DESC, ce.id DESC`
+    );
+    res.json(l.map((c) => ({ ...c, a_imprimer: !!c.a_imprimer, importe: !!c.importe, sachets: Number(c.sachets), sachets_comptes: Number(c.sachets_comptes) })));
+  } catch (err) { next(err); }
+});
+
+// GET /api/exports/cartons-entames/nombre : tickets de cartons de connecteurs pas encore imprimés (badge rouge du menu
+// « Tickets connecteurs », demandé toutes les 30 secondes par le web)
+router.get('/cartons-entames/nombre', async (req, res, next) => {
+  try {
+    const [[r]] = await db.query(`SELECT COUNT(*) AS n FROM cartons_entames ce WHERE ${CE_AU_STOCK} AND ${CE_A_IMPRIMER}`);
+    res.json({ a_imprimer: Number(r.n) });
+  } catch (err) { next(err); }
+});
+
+// GET /api/exports/cartons-entames/tickets?ids=1,2 : PDF des nouveaux tickets (une page 115 × 75 mm par carton) ;
+// les cartons sont notés imprimés à leur quantité du moment
+router.get('/cartons-entames/tickets', async (req, res, next) => {
+  try {
+    const ids = [...new Set(String(req.query.ids ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return res.status(400).json({ message: 'Aucun ticket choisi.' });
+    if (ids.length > 300) return res.status(400).json({ message: '300 tickets au plus par impression.' });
+    const [l] = await db.query(
+      `SELECT id, reference, lot, suffixe, colis, pieces, qr, DATE_FORMAT(date_maj, '%d/%m/%Y') AS date FROM cartons_entames
+       WHERE id IN (?) AND statut = 'en_stock' AND pieces > 0 ORDER BY reference, lot, colis`,
+      [ids]
+    );
+    if (!l.length) return res.status(404).json({ message: 'Rien à imprimer : ces cartons sont vides ou ne sont plus au stock.' });
+    for (const c of l) {
+      await db.query('UPDATE cartons_entames SET pieces_imprimees = ?, nb_impressions = nb_impressions + 1, imprime_le = NOW() WHERE id = ?', [c.pieces, c.id]);
+    }
+    const nom = l.length === 1 ? `ticket-carton-${l[0].reference}-${l[0].lot}-${l[0].colis}`.replace(/[^\w-]+/g, '-') : 'tickets-cartons-entames';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${nom}.pdf"`);
+    await pdfTicketsCorriges(l.map((c) => ({ reference: c.reference, quantite: c.pieces, lot: c.lot, suffixe: c.suffixe, qr: c.qr, numero_suivi: null, date: c.date })), res);
   } catch (err) { next(err); }
 });
 

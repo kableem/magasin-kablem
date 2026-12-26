@@ -13,10 +13,11 @@
 //                                                       la fin : produits ajoutés au stock
 //
 // Règles du magasin (décision du 2026-12-25) : à chaque produit scanné, la liste seule (l'emplacement n'est pas encore
-// connu) : une seule taille de bobine, 6 petites / 2 moyennes / 1 grande au plus, 10 cosses plates et 3 axiales, familles
+// connu) : une seule taille de bobine, 6 petites / 2 moyennes / 1 grande au plus, 10 cosses plates, axiales 12 seules,
+// 6 avec 1 à 5 plates ou 3 avec 6 à 10 plates, familles
 // qui ne vont pas ensemble, carton en double. À l'étiquette de l'emplacement, tout comme partout (rangement.js,
 // verifierPlan), avec ce qui y est déjà : niveau de chaque famille, places bloquées, 6 petites / 2 moyennes / 1 grande bobine par
-// palette (une seule taille), 10 cosses plates et 3 axiales, palette de cartons de cosses ou de connecteurs seule sur
+// palette (une seule taille), 10 cosses plates, axiales (12 seules, 6 ou 3 selon les plates), palette de cartons de cosses ou de connecteurs seule sur
 // son emplacement, places réservées, règle « rangement libre » de la page Règles. Refusé : rien n'est enregistré.
 // Une étiquette déjà scannée (le téléphone a demandé confirmation), un ticket manuel ou un QR inconnu restent acceptés.
 //   - Bobine sur une place WIP P1 (niveau 0 des blocs E à G) : bobine WIP P1, niveau 1, 2 ou 3 choisi (comme au
@@ -215,12 +216,15 @@ async function controlerListe(connexion, produits) {
       }
       return `${autre.reference} (${NOM_FAMILLE[autre.famille]}) et ${l.reference} (${NOM_FAMILLE[l.famille]}) ne vont pas sur le même emplacement : terminez d'abord cet emplacement`;
     }
-    const meme = poses.filter((o) => (l.type === 'cosse' && !l.palette_cosses_id ? R.estAxiale(o) === R.estAxiale(l) : true));
-    const n = meme.reduce((t, o) => t + o.quantite, 0) + l.quantite;
-    const max = R.capacite(l);
-    if (n > max) {
-      if (l.type === 'bobine') return `${n} ${PLURIEL_TAILLE[l.taille_bobine]} : une palette en contient au maximum ${max}`;
-      return `${n} cosses ${R.estAxiale(l) ? 'axiales' : 'plates'} : une palette en contient au maximum ${max}`;
+    if (l.type === 'cosse' && !l.palette_cosses_id) {
+      // cosses séparées : 10 plates ; axiales 12 seules, 6 avec 1 à 5 plates, 3 avec 6 à 10 plates
+      const { plates, axiales } = R.compterCosses([...poses, l]);
+      if (plates > R.COSSES_PAR_PALETTE) return `${plates} cosses plates : une palette en contient au maximum ${R.COSSES_PAR_PALETTE}`;
+      if (!R.cossesAcceptees(plates, axiales)) return `${axiales} cosses axiales${plates ? ` avec ${plates} plate${plates > 1 ? 's' : ''}` : ''} : ${R.texteMaxAxiales(plates)}`;
+    } else {
+      const n = poses.reduce((t, o) => t + o.quantite, 0) + l.quantite;
+      const max = R.capacite(l);
+      if (n > max && l.type === 'bobine') return `${n} ${PLURIEL_TAILLE[l.taille_bobine]} : une palette en contient au maximum ${max}`;
     }
     poses.push(l);
   }

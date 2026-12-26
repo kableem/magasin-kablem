@@ -6,6 +6,7 @@ import { LIBELLES_ROLES } from './services/utilisateur';
 import { ToastService } from './services/toast';
 import { DemandesNotificationsService } from './services/demandes-notifications';
 import { NotificationsDemandes } from './composants/notifications-demandes';
+import { TicketsConnecteursService } from './services/tickets-connecteurs';
 
 interface LienMenu {
   chemin: string;
@@ -23,6 +24,7 @@ export class App {
   protected readonly auth = inject(AuthService);
   protected readonly toast = inject(ToastService);
   protected readonly demandes = inject(DemandesNotificationsService); // demandes des filistes : badge Export, notifications
+  protected readonly tickets = inject(TicketsConnecteursService); // tickets de cartons de connecteurs à imprimer : badge
   private router = inject(Router);
 
   protected readonly libellesRoles = LIBELLES_ROLES;
@@ -69,6 +71,12 @@ export class App {
       chemin: '/export',
       libelle: 'Export',
       icone: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
+    },
+    {
+      // impression des tickets des cartons de connecteurs (sachets)
+      chemin: '/tickets-connecteurs',
+      libelle: 'Tickets connecteurs',
+      icone: 'M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z',
     },
     {
       chemin: '/reclamations',

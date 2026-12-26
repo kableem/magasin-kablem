@@ -62,6 +62,10 @@
               <!-- demandes de la production en attente -->
               <span class="badge-demandes" [attr.title]="demandes.enAttente() + ' demande(s) de la production'">{{ demandes.enAttente() }}</span>
             }
+            @if (l.chemin === '/tickets-connecteurs' && tickets.aImprimer() > 0) {
+              <!-- tickets de cartons de connecteurs pas encore imprimés -->
+              <span class="badge-demandes" [attr.title]="tickets.aImprimer() + ' ticket(s) à imprimer'">{{ tickets.aImprimer() }}</span>
+            }
           </a>
         }
 

@@ -11,6 +11,9 @@
 // d'autant, comme une suppression de l'administrateur) ; les sorties en préparation sur le mobile sont arrêtées ;
 // puis les lignes du fichier entrent au stock sur l'import « IMPORT-STOCK-AAAA-MM-JJ-hhmm », avec leur
 // date de réception (colonne « data ») pour l'ordre FIFO.
+// Connecteurs déjà entamés dans l'ancienne application (décision du 2026-12-26, migration 064) : chacun est posé sur la
+// ligne des cartons pleins de son lot (comme un carton ouvert sur le mobile) et devient un carton entamé avec ses pièces
+// restantes et un NOUVEAU ticket, à imprimer depuis la page « Tickets connecteurs » du web et à coller sur le carton.
 const crypto = require('crypto');
 const express = require('express');
 const db = require('../db');
@@ -19,6 +22,7 @@ const { poserQuantite } = require('./stock');
 const { enregistrerMouvements } = require('../historique');
 const { lireFichierStock, analyserLignes } = require('../import-stock');
 const { typeEmplacement } = require('../plan');
+const CE = require('../cartons-entames');
 
 const router = express.Router();
 const refus = (status, message) => Object.assign(new Error(message), { status });
@@ -98,7 +102,21 @@ async function viderStock(connexion, utilisateurId, motif = 'Import du stock (Ex
   return lignes.reduce((s, l) => s + Number(l.quantite), 0);
 }
 
-// POST /vider { confirmation: 'VIDER' } : tout le stock de l'application retiré (avant d'importer catégorie par catégorie)
+// Stock vidé ou remplacé (décision du 2026-12-25, essais de la gestion de stock) : la liste des étiquettes déjà scannées
+// par la session « Gestion de stock » est effacée (on rentre le stock à nouveau sans « étiquette déjà scannée »), et les
+// descentes de cartons en cours sont fermées (leurs cosses ne sont plus au stock : le magasinier n'est plus bloqué).
+// Le reste de l'historique (imports, sorties, cartons, mouvements…) est gardé. Renvoie le nombre d'étiquettes oubliées.
+async function oublierGestionStock(connexion) {
+  const [r] = await connexion.query('DELETE FROM saisies_stock');
+  await connexion.query("UPDATE descentes_carton SET statut = 'terminee', date_fin = NOW() WHERE statut = 'en_cours'");
+  // cartons de connecteurs entamés (sachets) : ils ne sont plus au stock
+  await connexion.query("UPDATE cartons_entames SET statut = 'sorti', date_maj = NOW() WHERE statut = 'en_stock'");
+  return r.affectedRows;
+}
+
+// POST /vider { confirmation: 'VIDER' } : tout le stock de l'application retiré (avant d'importer catégorie par catégorie
+// ou de le rentrer avec la gestion de stock du mobile) ; possible aussi quand le stock est déjà vide (l'historique de
+// la gestion de stock est effacé)
 router.post('/vider', async (req, res, next) => {
   if (String(req.body?.confirmation ?? '').trim().toUpperCase() !== 'VIDER') {
     return next(refus(400, 'Tapez VIDER pour confirmer : tout le stock de l\'application sera retiré.'));
@@ -108,8 +126,10 @@ router.post('/vider', async (req, res, next) => {
     await verrouillerStock(connexion);
     await connexion.beginTransaction();
     const retires = await viderStock(connexion, req.utilisateur.id, "Stock vidé par l'administrateur");
+    const etiquettes = await oublierGestionStock(connexion);
     await connexion.commit();
-    res.json({ retires, message: retires ? `Stock vidé : ${retires} produit(s) retiré(s).` : 'Le stock était déjà vide.' });
+    const oubli = etiquettes ? ` Historique de la gestion de stock effacé (${etiquettes} saisie(s)) : plus d'« étiquette déjà scannée ».` : '';
+    res.json({ retires, etiquettes, message: `${retires ? `Stock vidé : ${retires} produit(s) retiré(s).` : 'Le stock était déjà vide.'}${oubli}` });
   } catch (err) {
     await connexion.rollback();
     next(err);
@@ -145,6 +165,7 @@ router.post('/', async (req, res, next) => {
     const produits = aImporter.reduce((s, l) => s + l.nombre, 0);
 
     const retires = famille ? 0 : await viderStock(connexion, req.utilisateur.id);
+    if (!famille) await oublierGestionStock(connexion);
 
     const maintenant = new Date();
     const deux = (n) => String(n).padStart(2, '0');
@@ -158,19 +179,29 @@ router.post('/', async (req, res, next) => {
     // une ligne d'import par (référence, lot, date de réception, type, pièces par produit, WIP ou non) ;
     // ses produits posés sur leurs emplacements. Pièces de chaque produit = stdpack (receptions.pieces_par_colis).
     // Bobines WIP P1 : leur niveau (1, 2 ou 3) est gardé comme au « Retour WIP P1 » (table retours_wip, sans ticket).
+    // Connecteurs entamés : comptés sur la ligne des cartons pleins (pièces du carton plein), leurs pièces restantes
+    // vont dans cartons_entames (le stock en pièces de la ligne = cartons × pièces − pièces déjà sorties en sachets).
     const groupes = new Map();
     for (const l of aImporter) {
       const type = TYPE_RECEPTION[l.famille];
       const wip = l.famille === 'bobine_wip';
-      const cle = [l.reference, l.lot, l.date, type, wip ? 'wip' : l.pieces ?? '?'].join('|');
-      const g = groupes.get(cle) ?? { l, type, wip, quantite: 0, places: new Map(), bobinesWip: [] };
-      g.quantite += l.nombre;
-      g.places.set(l.code, (g.places.get(l.code) ?? 0) + l.nombre);
-      if (wip) g.bobinesWip.push(l);
-      groupes.set(cle, g);
+      const parts = l.famille === 'connecteur' && l.entame && l.entames > 0
+        ? [{ nombre: l.nombre - l.entames, pieces: l.pieces, entames: 0 }, { nombre: l.entames, pieces: l.pieces_normales, entames: l.entames }]
+        : [{ nombre: l.nombre, pieces: l.pieces, entames: 0 }];
+      for (const part of parts) {
+        if (!part.nombre) continue;
+        const cle = [l.reference, l.lot, l.date, type, wip ? 'wip' : part.pieces ?? '?'].join('|');
+        const g = groupes.get(cle) ?? { l, type, wip, pieces: part.pieces ?? null, quantite: 0, places: new Map(), bobinesWip: [], entames: [] };
+        g.quantite += part.nombre;
+        g.places.set(l.code, (g.places.get(l.code) ?? 0) + part.nombre);
+        for (let i = 0; i < part.entames; i++) g.entames.push({ code: l.code, pieces: l.pieces_entame });
+        if (wip) g.bobinesWip.push(l);
+        groupes.set(cle, g);
+      }
     }
     const envoi = crypto.randomUUID();
     const mouvements = [];
+    let entames = 0; // cartons de connecteurs entamés créés (nouveau ticket à imprimer)
     for (const g of groupes.values()) {
       const { l, type } = g;
       const lot = (l.lot || l.lot_wip || '').slice(0, 50);
@@ -178,17 +209,26 @@ router.post('/', async (req, res, next) => {
         `INSERT INTO receptions (import_id, type, taille_bobine, type_cosse, reference, lot, date_reception, quantite, pieces_par_colis, commentaire, utilisateur_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [imp.insertId, type, type === 'bobine' ? l.taille_bobine ?? 'petite' : null, type === 'cosse' ? l.type_cosse ?? 'plat' : null,
-          l.reference, lot, l.date, g.quantite, g.wip ? null : l.pieces ?? null,
+          l.reference, lot, l.date, g.quantite, g.wip ? null : g.pieces,
           g.wip ? 'Import du stock (Excel) : bobines WIP P1' : 'Import du stock (Excel)', req.utilisateur.id]
       );
       const ligne = { reception_id: r.insertId, reference: l.reference, lot, type, taille_bobine: type === 'bobine' ? l.taille_bobine ?? 'petite' : null };
       for (const [code, quantite] of g.places) {
         await poserQuantite(connexion, r.insertId, code, quantite);
         const niveaux = [...new Set(g.bobinesWip.filter((b) => b.code === code).map((b) => b.niveau))].sort().join(' et ');
+        const entamesIci = g.entames.filter((e) => e.code === code).length;
         mouvements.push({
           origine: 'inventaire', ligne, quantite, depuis: null, vers: code, utilisateurId: req.utilisateur.id,
-          commentaire: g.wip ? `Import du stock (Excel) : bobine WIP P1 · niveau ${niveaux}` : 'Import du stock (Excel)',
+          commentaire: g.wip ? `Import du stock (Excel) : bobine WIP P1 · niveau ${niveaux}`
+            : `Import du stock (Excel)${entamesIci ? ` · dont ${entamesIci} carton(s) entamé(s) (sachets)` : ''}`,
         });
+      }
+      for (const e of g.entames) {
+        await CE.creerImporte(connexion, {
+          reference: l.reference, lot, receptionId: r.insertId, importId: imp.insertId, emplacement: e.code,
+          piecesInitiales: g.pieces ?? e.pieces, pieces: e.pieces, utilisateurId: req.utilisateur.id,
+        });
+        entames++;
       }
       for (const b of g.bobinesWip) {
         await connexion.query(
@@ -200,11 +240,14 @@ router.post('/', async (req, res, next) => {
     }
     await enregistrerMouvements(connexion, mouvements);
     await connexion.commit();
+    const aImprimer = entames
+      ? ` ${entames} carton(s) de connecteurs entamé(s) : imprimez leur nouveau ticket (page « Tickets connecteurs » du web) et collez-le sur le carton.`
+      : '';
     res.status(201).json({
-      numero, famille, retires, ajoutes: produits, lignes: aImporter.length, ignorees: resume.ignorees,
-      message: famille
+      numero, famille, retires, ajoutes: produits, lignes: aImporter.length, ignorees: resume.ignorees, entames,
+      message: (famille
         ? `${produits} produit(s) ajouté(s) au stock (${aImporter.length} lignes du fichier, ${LIBELLES[famille]}).`
-        : `Stock remplacé : ${retires} produit(s) retiré(s), ${produits} produit(s) importé(s) (${aImporter.length} lignes du fichier).`,
+        : `Stock remplacé : ${retires} produit(s) retiré(s), ${produits} produit(s) importé(s) (${aImporter.length} lignes du fichier).`) + aImprimer,
     });
   } catch (err) {
     await connexion.rollback();

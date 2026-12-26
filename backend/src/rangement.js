@@ -11,7 +11,8 @@
 //  - Quantité N sur une ligne = N produits identiques, rangés un par un.
 //  - 1 emplacement (ou place tampon) = 1 palette : 1 grande bobine, 2 moyennes ou 6 petites
 //    (une seule taille par palette, références différentes autorisées) ;
-//    cosses : 10 plates et 3 axiales au maximum, comptées à part sur la même palette (références différentes autorisées) ;
+//    cosses (références différentes autorisées) : 10 plates au maximum ; axiales sur la même palette (décision du
+//    2026-12-25) : 12 sur une palette de cosses axiales seules, 6 avec 1 à 5 cosses plates, 3 avec 6 à 10 plates ;
 //    connecteurs (règle provisoire, en attendant les palettes de connecteurs) : un emplacement reçoit les cartons
 //    d'une seule référence et d'un seul lot, sans limite de nombre ; plus aucun calcul de volume ni de poids.
 //  - Choix de l'emplacement, dans cet ordre :
@@ -49,8 +50,48 @@ const AU_NIVEAU = {
 };
 const BOBINES_PAR_PALETTE = { grande: 1, moyenne: 2, petite: 6 };
 const COSSES_PAR_PALETTE = 10; // cosses plates
-const COSSES_AXIALES_PAR_PALETTE = 3; // cosses axiales (petites) : sur la même palette que les plates, comptées à part
+// Cosses axiales (petites), sur la même palette que les plates (décision du 2026-12-25) : leur maximum dépend du nombre
+// de cosses plates de la palette : aucune plate = 12 axiales ; 1 à 5 plates = 6 axiales ; 6 à 10 plates = 3 axiales.
+// Dans les deux sens : une palette de 7 axiales ne prend aucune plate, une palette de 4 à 6 axiales pas de 6e plate.
+const COSSES_AXIALES_SEULES = 12;
+const COSSES_AXIALES_PEU_DE_PLATES = 6;
+const COSSES_AXIALES_AVEC_PLATES = 3;
+const PLATES_POUR_6_AXIALES = 5;
 const estAxiale = (l) => l.type === 'cosse' && l.type_cosse === 'axiale';
+const maxAxiales = (plates) => (plates <= 0 ? COSSES_AXIALES_SEULES : plates <= PLATES_POUR_6_AXIALES ? COSSES_AXIALES_PEU_DE_PLATES : COSSES_AXIALES_AVEC_PLATES);
+const cossesAcceptees = (plates, axiales) => plates <= COSSES_PAR_PALETTE && axiales <= maxAxiales(plates);
+// « une palette de cosses axiales seules en contient au maximum 12 », « avec 1 à 5 cosses plates… 6 »…
+const texteMaxAxiales = (plates) => (plates <= 0
+  ? `une palette de cosses axiales seules en contient au maximum ${COSSES_AXIALES_SEULES}`
+  : plates <= PLATES_POUR_6_AXIALES
+    ? `avec 1 à ${PLATES_POUR_6_AXIALES} cosses plates, une palette en contient au maximum ${COSSES_AXIALES_PEU_DE_PLATES}`
+    : `avec ${PLATES_POUR_6_AXIALES + 1} à ${COSSES_PAR_PALETTE} cosses plates, une palette en contient au maximum ${COSSES_AXIALES_AVEC_PLATES}`);
+const plurielPlates = (n) => `${n} cosse${n > 1 ? 's' : ''} plate${n > 1 ? 's' : ''}`;
+
+// Cosses séparées d'une palette : nombre de plates et d'axiales
+function compterCosses(lignes) {
+  let plates = 0;
+  let axiales = 0;
+  for (const l of lignes) {
+    if (l.type !== 'cosse') continue;
+    const n = Number(l.quantite ?? 1);
+    if (estAxiale(l)) axiales += n;
+    else plates += n;
+  }
+  return { plates, axiales };
+}
+
+// Une cosse séparée de plus (ligne) sur une palette qui contient déjà « occupants » : message de refus, ou null.
+// ici : « D100 », ou un texte (« Cet emplacement »)
+function refusCosses(ici, occupants, ligne) {
+  const { plates, axiales } = compterCosses(occupants);
+  const p = plates + (estAxiale(ligne) ? 0 : 1);
+  const a = axiales + (estAxiale(ligne) ? 1 : 0);
+  if (cossesAcceptees(p, a)) return null;
+  if (estAxiale(ligne)) return `${ici} est plein pour les cosses axiales : ${texteMaxAxiales(plates)}`;
+  if (p > COSSES_PAR_PALETTE) return `${ici} est plein : une palette contient au maximum ${COSSES_PAR_PALETTE} cosses plates`;
+  return `${ici} a ${axiales} cosses axiales : une palette avec ${plurielPlates(p)} en prend au maximum ${maxAxiales(p)}, la cosse plate n'y va pas`;
+}
 const LIBELLE_TAILLE = { grande: 'grande bobine', moyenne: 'bobines moyennes', petite: 'petites bobines' };
 
 const TAMPON_MAX = 99;
@@ -95,7 +136,13 @@ function emplacementValide(code, capaciteTampon) {
 // dans l'allée de la porte on avance depuis le mur ; pour les autres allées on longe
 // le bout ouvert puis on entre dans l'allée (fermée par le mur du fond).
 const ECART_ENTRE_ALLEES = 6.4; // largeur d'un bloc + allée, en emplacements
+// Distances calculées une fois pour tout le plan (le moteur les lit des milliers de fois par plan de rangement)
+let distancesDuPlan = null; // code → distance
 function distance(code) {
+  distancesDuPlan ??= new Map(TOUS.map((c) => [c, distanceCalculee(c)]));
+  return distancesDuPlan.get(code) ?? Infinity; // code inconnu (ou place tampon) : Infinity
+}
+function distanceCalculee(code) {
   const e = lireCode(code);
   if (!e) return Infinity;
   if (e.allee === 0) return e.position;
@@ -106,24 +153,34 @@ function distance(code) {
 const ORDRE_BLOCS = 'DCBAEFGH';
 const ordreBloc = (a, b) => ORDRE_BLOCS.indexOf(a[0]) - ORDRE_BLOCS.indexOf(b[0]);
 
-// Emplacements d'un niveau réservés à un type de produit, du plus proche au plus loin de la porte
+// Listes d'emplacements triées : le plan ne change pas pendant que le serveur tourne, chaque liste est calculée une
+// fois puis copiée à chaque appel (le moteur les demande pour chaque produit à ranger)
+const listesTriees = new Map(); // niveau → type → liste
 function emplacementsParProximite(niveau, type = null) {
-  return TOUS.filter((c) => Number(c[1]) === niveau && (!type || typeEmplacement(c) === type))
-    .sort((a, b) => distance(a) - distance(b) || ordreBloc(a, b) || a.localeCompare(b));
+  const parType = listesTriees.get(niveau) ?? listesTriees.set(niveau, new Map()).get(niveau);
+  if (!parType.has(type)) {
+    parType.set(type, TOUS.filter((c) => Number(c[1]) === niveau && (!type || typeEmplacement(c) === type))
+      .sort((a, b) => distance(a) - distance(b) || ordreBloc(a, b) || a.localeCompare(b)));
+  }
+  return [...parType.get(type)];
 }
 
 // Cosses : tous leurs niveaux forment une seule réserve, classée par distance depuis la porte.
 // On remplit colonne par colonne (D100, D200, D101, D201…) ; à même distance, le niveau le plus bas d'abord.
+let listeCosses = null;
 function emplacementsCosses() {
-  return TOUS.filter((c) => typeEmplacement(c) === 'cosse').sort(
+  listeCosses ??= TOUS.filter((c) => typeEmplacement(c) === 'cosse').sort(
     (a, b) => distance(a) - distance(b) || a[1] - b[1] || ordreBloc(a, b) || a.localeCompare(b)
   );
+  return [...listeCosses];
 }
 
 // Places mixtes des blocs G et H (2026-12-23/24, niveaux 1, 2 et 4) : cosses, cartons de cosses ou connecteurs ; prises en dernier,
 // du niveau le plus bas au plus haut, puis de la plus proche à la plus loin de la porte
+let listeMixtes = null;
 function emplacementsMixtes() {
-  return TOUS.filter((c) => typeEmplacement(c) === 'mixte').sort((a, b) => a[1] - b[1] || distance(a) - distance(b) || a.localeCompare(b));
+  listeMixtes ??= TOUS.filter((c) => typeEmplacement(c) === 'mixte').sort((a, b) => a[1] - b[1] || distance(a) - distance(b) || a.localeCompare(b));
+  return [...listeMixtes];
 }
 const mixtesPour = (type) => (FAMILLES_MIXTES.includes(type) ? emplacementsMixtes() : []);
 
@@ -149,15 +206,13 @@ function capacite(ligne) {
   if (ligne.palette_entiere) return 1;
   if (ligne.palette_cosses_id) return Infinity; // palette de cartons de cosses : seule sur son emplacement, sans limite
   if (ligne.type === 'bobine') return BOBINES_PAR_PALETTE[ligne.taille_bobine] || 1;
-  if (ligne.type === 'cosse') return estAxiale(ligne) ? COSSES_AXIALES_PAR_PALETTE : COSSES_PAR_PALETTE;
+  // cosses séparées : plates ou axiales seules (avec les deux, voir cossesAcceptees)
+  if (ligne.type === 'cosse') return estAxiale(ligne) ? COSSES_AXIALES_SEULES : COSSES_PAR_PALETTE;
   return Infinity; // connecteurs : pas de limite (règle provisoire : une seule référence et un seul lot par emplacement)
 }
 
 // Deux lignes peuvent partager une palette : bobines de même taille, cosses entre elles
 // (plates et axiales ensemble), connecteurs entre eux
-// Occupants qui comptent dans la capacité d'une unité : sur une palette de cosses,
-// les plates (10 au maximum) et les axiales (4 au maximum) sont comptées chacune à part
-const memeCompte = (unite, occupants) => (unite.type === 'cosse' ? occupants.filter((o) => estAxiale(o) === estAxiale(unite)) : occupants);
 
 function peutPartager(a, b) {
   // Une palette de cosses (cartons et cosses séparées) est seule sur son emplacement : rien ne s'y ajoute
@@ -227,29 +282,60 @@ function deplier(lignes) {
 function etatMagasin(lignesRangees) {
   const contenu = new Map(); // code -> unités
   for (const u of deplier(lignesRangees.filter((l) => l.emplacement))) {
-    contenu.set(u.emplacement, [...(contenu.get(u.emplacement) ?? []), u]);
+    const ici = contenu.get(u.emplacement);
+    if (ici) ici.push(u);
+    else contenu.set(u.emplacement, [u]);
   }
   return contenu;
 }
 
 function placeLibre(unite, occupants) {
   if (occupants.length && !occupants.every((o) => peutPartager(o, unite))) return false;
-  return memeCompte(unite, occupants).length < capacite(unite);
+  // cosses séparées : plates et axiales ensemble (12, 6 ou 3 axiales selon le nombre de plates)
+  if (unite.type === 'cosse' && !unite.palette_cosses_id && !unite.palette_entiere) return !refusCosses('', occupants, unite);
+  return occupants.length < capacite(unite);
+}
+
+// Références et lots présents sur une palette (référence → lots). Le tableau des occupants d'un emplacement n'est jamais
+// modifié après sa création (poser et verifierPlan en créent un nouveau) : son résumé est gardé tant qu'il existe.
+const resumes = new WeakMap();
+function resumePalette(occupants) {
+  let r = resumes.get(occupants);
+  if (!r) {
+    r = new Map();
+    for (const x of occupants) (r.get(x.reference) ?? r.set(x.reference, new Set()).get(x.reference)).add(x.lot);
+    resumes.set(occupants, r);
+  }
+  return r;
 }
 
 // Règles 1 à 5 parmi des emplacements candidats ; null si aucun ne convient
 function chercherEnRayon(unite, contenu, candidats) {
   const occ = (c) => contenu.get(c) ?? [];
 
-  // Règles 1 à 3 : compléter une palette déjà commencée compatible, avec de la place restante
-  const commencees = candidats.filter((c) => occ(c).length && placeLibre(unite, occ(c)));
-  const regles = [
-    [1, (o) => o.some((x) => x.reference === unite.reference && x.lot === unite.lot)],
-    [2, (o) => o.some((x) => x.reference === unite.reference)],
-    [3, () => true],
-  ];
-  for (const [regle, test] of regles) {
-    const code = commencees.find((c) => test(occ(c)));
+  // Règles 1 à 3 : compléter une palette déjà commencée compatible, avec de la place restante :
+  //   1 = la première (dans l'ordre des candidats) qui a la même référence et le même lot, sinon
+  //   2 = la première qui a la même référence, sinon 3 = la première tout court.
+  // Un seul passage ; placeLibre (le contrôle coûteux) n'est fait que sur une palette qui peut encore changer le choix.
+  let r1 = null;
+  let r2 = null;
+  let r3 = null;
+  for (const c of candidats) {
+    const o = occ(c);
+    if (!o.length) continue;
+    const lots = resumePalette(o).get(unite.reference);
+    const t2 = lots !== undefined; // même référence
+    const t1 = t2 && lots.has(unite.lot); // même référence et même lot
+    if (!(t1 || (t2 && r2 === null) || r3 === null)) continue;
+    if (!placeLibre(unite, o)) continue;
+    if (t1) {
+      r1 = c;
+      break; // règle 1 : rien ne passe avant
+    }
+    if (t2 && r2 === null) r2 = c;
+    if (r3 === null) r3 = c;
+  }
+  for (const [regle, code] of [[1, r1], [2, r2], [3, r3]]) {
     if (code) {
       const choix = poser(unite, code, regle, contenu);
       if (regle === 3 && unite.type === 'cosse') choix.motif = REGLES['3c'];
@@ -257,16 +343,17 @@ function chercherEnRayon(unite, contenu, candidats) {
     }
   }
 
-  // Règle 4 : emplacement vide près des palettes de la même référence (parmi les mêmes candidats)
-  const vides = candidats.filter((c) => !occ(c).length && placeLibre(unite, []));
+  // Règle 4 : emplacement vide près des palettes de la même référence (parmi les mêmes candidats).
+  // Une place vide accepte l'unité ou non quel que soit son code : le contrôle est fait une fois.
+  const vides = placeLibre(unite, []) ? candidats.filter((c) => !occ(c).length) : [];
+  if (!vides.length) return null; // règles 4 et 5 : il faut une place vide
   const dansCandidats = new Set(candidats);
-  const memeReference = [...contenu.entries()]
-    .filter(([c, o]) => dansCandidats.has(c) && o.some((x) => x.reference === unite.reference))
-    .map(([c]) => distance(c));
-  if (vides.length && memeReference.length) {
-    const ecart = (c) => Math.min(...memeReference.map((d) => Math.abs(distance(c) - d)));
+  const memeReference = [];
+  for (const [c, o] of contenu) if (dansCandidats.has(c) && o.length && resumePalette(o).has(unite.reference)) memeReference.push(distance(c));
+  if (memeReference.length) {
+    const ecarts = new Map(vides.map((c) => [c, Math.min(...memeReference.map((d) => Math.abs(distance(c) - d)))]));
     // À écart égal : le plus loin de la porte, pour que l'ancien lot (sorti en premier) reste devant
-    const code = [...vides].sort((a, b) => ecart(a) - ecart(b) || distance(b) - distance(a))[0];
+    const code = [...vides].sort((a, b) => ecarts.get(a) - ecarts.get(b) || distance(b) - distance(a))[0];
     return poser(unite, code, 4, contenu);
   }
 
@@ -385,13 +472,14 @@ function verifierPlan(plan, lignesARanger, lignesRangees, capaciteTampon, { libr
         if (occ.some((o) => o.palette_cosses_id)) return `${emplacement} contient une palette de cosses (${occ[0].reference}${occ.length > 1 ? '…' : ''}) : on n'y ajoute rien`;
         return `${emplacement} contient déjà ${occ[0].reference} : impossible d'y mettre ${ligne.reference}`;
       }
-      if (ligne.type !== 'connecteur' && memeCompte(ligne, occ).length >= capacite(ligne)) {
+      if (ligne.type === 'cosse' && !ligne.palette_cosses_id && !ligne.palette_entiere) {
+        const refus = refusCosses(emplacement, occ, ligne);
+        if (refus) return refus;
+      } else if (ligne.type !== 'connecteur' && occ.length >= capacite(ligne)) {
         if (ligne.type === 'bobine') {
           return `${emplacement} est plein : une palette contient au maximum ${capacite(ligne)} ${LIBELLE_TAILLE[ligne.taille_bobine]}`;
         }
-        return estAxiale(ligne)
-          ? `${emplacement} est plein pour les cosses axiales : une palette en contient au maximum ${COSSES_AXIALES_PAR_PALETTE}`
-          : `${emplacement} est plein : une palette contient au maximum ${COSSES_PAR_PALETTE} cosses plates`;
+        return `${emplacement} est plein : une palette entière ne va que sur un emplacement vide`;
       }
       contenu.set(emplacement, [...occ, { ...ligne, quantite: 1, emplacement }]);
     }
@@ -467,8 +555,16 @@ module.exports = {
   AU_NIVEAU,
   LIBELLE_TAILLE,
   COSSES_PAR_PALETTE,
-  COSSES_AXIALES_PAR_PALETTE,
+  COSSES_AXIALES_SEULES,
+  COSSES_AXIALES_PEU_DE_PLATES,
+  COSSES_AXIALES_AVEC_PLATES,
+  PLATES_POUR_6_AXIALES,
   estAxiale,
+  maxAxiales,
+  cossesAcceptees,
+  texteMaxAxiales,
+  compterCosses,
+  refusCosses,
   codeTampon,
   estTampon,
   placesTampon,

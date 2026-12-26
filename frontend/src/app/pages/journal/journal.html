@@ -123,8 +123,9 @@
   <p class="erreur">{{ erreur() }}</p>
 }
 
-<!-- Liste -->
+<!-- Liste (200 contrôles par page) -->
 <section class="carte">
+  <app-pagination [page]="page()" [taille]="taille" [total]="total()" (aller)="allerPage($event)" />
   <div class="table-defilante">
     <table>
       <thead>
@@ -186,4 +187,5 @@
       </tbody>
     </table>
   </div>
+  <app-pagination [page]="page()" [taille]="taille" [total]="total()" (aller)="allerPage($event)" />
 </section>

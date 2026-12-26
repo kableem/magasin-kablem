@@ -306,14 +306,17 @@ export function nomEmplacement(code: string | null | undefined): string {
 }
 
 // Capacité d'un emplacement (= 1 palette) : 1 grande bobine, 2 moyennes ou 6 petites ;
-// cosses : 10 plates et 3 axiales (petites), comptées à part sur la même palette ; 1 palette de connecteurs
+// cosses : 10 plates ; axiales (petites) sur la même palette (décision du 2026-12-25) : 12 sur une palette de cosses
+// axiales seules, 6 avec 1 à 5 cosses plates, 3 avec 6 à 10 plates ; 1 palette de connecteurs (même règle que le serveur)
 export const BOBINES_PAR_PALETTE: Record<'grande' | 'moyenne' | 'petite', number> = {
   grande: 1,
   moyenne: 2,
   petite: 6,
 };
 export const COSSES_PAR_PALETTE = 10;
-export const COSSES_AXIALES_PAR_PALETTE = 3;
+export const COSSES_AXIALES_SEULES = 12;
+export const maxAxiales = (plates: number) => (plates <= 0 ? COSSES_AXIALES_SEULES : plates <= 5 ? 6 : 3);
+export const cossesAcceptees = (plates: number, axiales: number) => plates <= COSSES_PAR_PALETTE && axiales <= maxAxiales(plates);
 
 interface LigneRangee {
   id: number;
@@ -325,7 +328,7 @@ interface LigneRangee {
 
 export const estAxiale = (l: LigneRangee) => l.type === 'cosse' && l.type_cosse === 'axiale';
 
-// Palette de cosses : plates et axiales, chacune avec sa capacité
+// Palette de cosses : nombre de plates et d'axiales
 export function remplissageCosses(lignes: LigneRangee[]): { plates: number; axiales: number } {
   const axiales = nombreProduits(lignes.filter(estAxiale));
   return { plates: nombreProduits(lignes) - axiales, axiales };
@@ -338,7 +341,7 @@ export function nombreProduits(lignes: LigneRangee[]): number {
 
 export function capacitePalette(l: LigneRangee): number {
   if (l.type === 'bobine' && l.taille_bobine) return BOBINES_PAR_PALETTE[l.taille_bobine];
-  if (l.type === 'cosse') return estAxiale(l) ? COSSES_AXIALES_PAR_PALETTE : COSSES_PAR_PALETTE;
+  if (l.type === 'cosse') return estAxiale(l) ? COSSES_AXIALES_SEULES : COSSES_PAR_PALETTE; // axiales seules (6 ou 3 avec des plates)
   return 1;
 }
 
@@ -352,9 +355,13 @@ export function peutPartager(a: LigneRangee, b: LigneRangee): boolean {
 export function placeDisponible(l: LigneRangee, occupants: LigneRangee[]): boolean {
   const autres = occupants.filter((o) => o.id !== l.id);
   if (autres.length && !autres.every((o) => peutPartager(o, l))) return false;
-  // cosses : les plates et les axiales sont comptées chacune à part
-  const memes = l.type === 'cosse' ? autres.filter((o) => estAxiale(o) === estAxiale(l)) : autres;
-  return nombreProduits(memes) + (l.quantite ?? 1) <= capacitePalette(l);
+  // cosses : 10 plates ; axiales 12 seules, 6 avec 1 à 5 plates, 3 avec 6 à 10 plates
+  if (l.type === 'cosse') {
+    const c = remplissageCosses(autres);
+    const n = l.quantite ?? 1;
+    return estAxiale(l) ? cossesAcceptees(c.plates, c.axiales + n) : cossesAcceptees(c.plates + n, c.axiales);
+  }
+  return nombreProduits(autres) + (l.quantite ?? 1) <= capacitePalette(l);
 }
 
 // ---------- Distance depuis la porte (même calcul que le serveur) ----------
